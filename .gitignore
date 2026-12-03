@@ -21,8 +21,9 @@ env/
 # Environment
 .env
 
-# Docs
-docs/
+# Docs (giữ lại spec/plan superpowers để commit)
+docs/*
+!docs/superpowers/
 
 # Offline benchmark
 data/
