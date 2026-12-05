@@ -57,7 +57,9 @@ def get_movies_by_genre(genre_id: int, user_id: Optional[int] = None, db: sqlite
         JOIN genres g ON mg.genre_id = g.id
         WHERE m.id IN (SELECT movie_id FROM movie_genres WHERE genre_id = ?)
         GROUP BY m.id
-        ORDER BY m.rating_avg DESC;
+        ORDER BY CASE WHEN m.ml_movie_id IS NULL THEN 0 ELSE 1 END,
+                 m.rating_avg DESC, m.vote_count DESC, m.id
+        LIMIT 30;
     """, (genre_id,)).fetchall()
 
     user_ratings = {}

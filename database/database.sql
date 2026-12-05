@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS users (
     password TEXT NOT NULL DEFAULT '123456',
     full_name TEXT,
     avatar_url TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    ml_user_id INTEGER
 );
 
 -- 2. Bảng Thể loại phim
@@ -28,7 +29,10 @@ CREATE TABLE IF NOT EXISTS movies (
     trailer_youtube_id TEXT,
     duration_minutes INTEGER,
     rating_avg REAL DEFAULT 0.0,
-    vote_count INTEGER DEFAULT 0
+    vote_count INTEGER DEFAULT 0,
+    ml_movie_id INTEGER,
+    tmdb_id INTEGER,
+    imdb_id TEXT
 );
 
 -- 4. Bảng liên kết Phim - Thể loại (N-N)
@@ -45,11 +49,18 @@ CREATE TABLE IF NOT EXISTS ratings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER,
     movie_id INTEGER,
-    rating REAL NOT NULL,
+    rating REAL NOT NULL CHECK (rating BETWEEN 0.5 AND 5.0),
     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    source TEXT NOT NULL DEFAULT 'ui',
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (movie_id) REFERENCES movies(id) ON DELETE CASCADE,
     UNIQUE(user_id, movie_id)
+);
+
+-- 7. Marker cho các lần import dữ liệu offline (idempotency)
+CREATE TABLE IF NOT EXISTS import_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 
 -- 6. Bảng Danh sách yêu thích / Xem sau (Watchlist)

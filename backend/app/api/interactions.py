@@ -20,7 +20,8 @@ def rate_movie(req: RateMovieRequest, db: sqlite3.Connection = Depends(get_db)):
         VALUES (?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(user_id, movie_id) DO UPDATE SET
             rating = excluded.rating,
-            timestamp = CURRENT_TIMESTAMP;
+            timestamp = CURRENT_TIMESTAMP,
+            source = 'ui';
     """, (req.user_id, req.movie_id, req.rating))
 
     db.commit()

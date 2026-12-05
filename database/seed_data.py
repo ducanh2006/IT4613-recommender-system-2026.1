@@ -1,7 +1,10 @@
 import sqlite3
 import os
 import sys
-import bcrypt
+try:  # package import (`python -m database.seed_data`)
+    from .passwords import hash_password
+except ImportError:  # direct import (`python database/seed_data.py`)
+    from passwords import hash_password
 
 # Ensure UTF-8 output on Windows console
 if sys.platform == "win32":
@@ -14,9 +17,20 @@ DB_DIR = os.path.dirname(os.path.abspath(__file__))
 SQL_FILE = os.path.join(DB_DIR, "database.sql")
 DB_FILE = os.path.join(DB_DIR, "app.db")
 
-def hash_password(raw_password):
-    """Băm mật khẩu bằng bcrypt để khớp với API đăng nhập."""
-    return bcrypt.hashpw(raw_password.encode(), bcrypt.gensalt()).decode()
+def has_import_marker(conn):
+    """True when the ML-1M importer has already populated this DB."""
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_state'"
+    ).fetchone()
+    if not row:
+        return False
+    try:
+        return conn.execute(
+            "SELECT 1 FROM import_state WHERE key='ml1m_catalog_v1'"
+        ).fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
+
 
 def init_database():
     print(f"[*] Đang khởi tạo CSDL tại: {DB_FILE}")
@@ -25,7 +39,18 @@ def init_database():
     
     with open(SQL_FILE, "r", encoding="utf-8") as f:
         cursor.executescript(f.read())
-    
+
+    # Existing app.db created before the ML-1M integration has no source column;
+    # CREATE TABLE IF NOT EXISTS does not add it.
+    rating_columns = {row[1] for row in conn.execute("PRAGMA table_info(ratings)")}
+    if "source" not in rating_columns:
+        conn.execute("ALTER TABLE ratings ADD COLUMN source TEXT NOT NULL DEFAULT 'ui'")
+
+    if has_import_marker(conn):
+        print("[=] DB đã được import ML-1M; bỏ qua seed demo để không ghi đè dữ liệu.")
+        conn.close()
+        return
+
     # 1. Thể loại
     genres = [
         (1, "Hành Động"),
@@ -281,7 +306,10 @@ def init_database():
         (3, 20, 4.5),# Avatar
         (3, 9, 4.5)  # Oppenheimer
     ]
-    cursor.executemany("INSERT OR REPLACE INTO ratings (user_id, movie_id, rating) VALUES (?, ?, ?);", ratings_data)
+    cursor.executemany(
+        "INSERT OR REPLACE INTO ratings (user_id, movie_id, rating, source) VALUES (?, ?, ?, 'seed_demo');",
+        ratings_data,
+    )
 
     # 6. Cập nhật rating_avg và vote_count THẬT từ bảng ratings.
     #    - Bỏ hoàn toàn số giả: không cộng +120, không fallback 4.2.
