@@ -1,114 +1,104 @@
-# Hệ Gợi Ý Phim (Movie Recommender System) — IT4613
+# CineVerse — Hệ gợi ý phim IT4613
 
-## Kiến trúc gợi ý (tóm tắt)
+Ứng dụng gợi ý phim theo phong cách Netflix, gồm **React (Vite)** + **FastAPI** +
+**SQLite**, kết hợp engine demo và mô hình hybrid 4 module/3 tầng trên MovieLens-1M.
 
-Hệ thống có hai lớp:
+## Trạng thái hiện tại
 
-- **UI demo:** 20 phim có poster/trailer, dùng engine cũ cho trending/similar.
-- **Hybrid ML-1M:** 500 phim ML-1M + 10 user demo, dùng cho `/for-you` sau khi import.
+Repo đã bao gồm dữ liệu và weight để chạy app ngay sau khi clone:
 
-| Endpoint | Nguồn khi đã import ML-1M |
+| Thành phần | Trạng thái |
 | :--- | :--- |
-| `/api/recommendations/for-you` | Hybrid 4 module/3 tầng (LightGCN + SASRec + Content-Based + Knowledge-Based) |
-| `/api/recommendations/trending` | Engine cũ, chỉ trả 20 phim demo |
-| `/api/recommendations/similar/{id}` | Engine cũ cho phim demo; phim ML-1M trả rỗng |
+| 20 phim demo | Có poster/trailer, dùng cho trending/similar |
+| 500 phim ML-1M | Đã import, có poster TMDB |
+| 10 tài khoản demo | 9 user mapped ML-1M + `charlie` cold-start |
+| `database/app.db` | Đã có catalog + rating + user + poster |
+| `data/processed/ml-1m/` | Đã có ratings/movies/users/features |
+| `backend/artifacts/hybrid/` | Có LightGCN, SASRec, idmap, β, config, content features |
+| Tổng số phim | **520** (20 demo + 500 ML-1M) |
+| Phim từ 2000 trở lại | **37** |
+| Poster | **520/520** có URL ảnh |
+| Test | **173 passed** |
 
-- 20 phim demo giữ nguyên poster/trailer; 500 phim ML-1M đã có poster TMDB, trailer/duration vẫn để trống.
-- Import ML-1M là thao tác offline một lần; artifact hybrid nằm trong `backend/artifacts/hybrid`.
-- **`/for-you` ưu tiên phim 2000+:** một nửa số slot đầu (mặc định 5/10) lấy
-  phim 2000+ xếp theo thể loại của gợi ý hybrid (rồi năm/rating), nửa còn lại
-  là gợi ý hybrid. Phim đã rating bị loại. ML-1M phần lớn trước 2000 nên phần hybrid vẫn thiên phim cũ;
-  muốn cá nhân hoá phim mới cần import thêm catalog mới.
-- Nếu chưa import, `/for-you` tự fallback engine cũ; app vẫn chạy.
+Không cần chạy `seed_data.py` hoặc import lại ML-1M để dùng app. Hai bước đó chỉ
+cần khi muốn tạo lại DB từ đầu.
 
 ---
 
-### 1. Khởi tạo Cơ sở dữ liệu SQLite
-Mở terminal tại thư mục gốc dự án:
-```bash
-python database/seed_data.py
+## 1. Kiến trúc
+
+```text
+React CineVerse (frontend/)
+        │
+        ▼
+FastAPI (backend/app/api/)
+        │
+        ├── SQLite database/app.db
+        │
+        └── Recommender
+              ├── demo engines: popularity / content / collaborative
+              └── ML-1M hybrid
+                    ├── LightGCN       (CF)
+                    ├── SASRec         (sequential)
+                    ├── Content-Based  (genome/thể loại)
+                    ├── Knowledge-Based (vote/year/genre/maturity)
+                    └── 3 tầng: cascade → switching → weighted
 ```
 
-Nếu DB đã import ML-1M (`import_state` có marker), `seed_data.py` tự bỏ qua,
-không ghi đè dữ liệu/rating đã import.
+### 3 tầng gợi ý
+
+- **Tier 1 — Cascade:** lọc cứng theo `RecommendationConstraints`, loại phim đã xem,
+  cap candidate nếu cấu hình `max_candidates`.
+- **Tier 2 — Switching:** `n_train = 0` → KB/popularity (cold), `1..4` → Content-Based,
+  `>=5` → Tier 3.
+- **Tier 3 — Weighted:** trộn LightGCN + SASRec + Content-Based theo β đã tune.
+  β hiện tại: `cf=0.1, seq=0.8, cb=0.1`; validation nDCG@10 = `0.1918`.
+
+Các contract chính nằm trong `backend/app/recommender/contracts/`:
+`Dataset`, `IdMap`, `ItemFeatures`, `RecommendationRequest`, `RecommendationResult`,
+`RecommendationConstraints`, `Recommender`.
 
 ---
 
-### 2. Precompute artifact từ MovieLens-32m (chạy 1 lần)
-Đảm bảo thư mục `ml-32m/` (chứa `ratings.csv`, `movies.csv`) nằm ở gốc dự án, sau đó:
-```bash
-python -m backend.etl.build_artifacts --backfill-db
-```
-- Đọc `ml-32m/ratings.csv` theo chunk (~1-2 phút), sinh `backend/artifacts/`.
-- `--backfill-db` ghi `vote_count`/`rating_avg` **thật** từ ML-32m vào `database/app.db`
-  để UI hiển thị số liệu thật.
-- **Thứ tự bắt buộc:** chạy bước 1 trước, rồi bước 2 (vì `seed_data.py` reset bảng movies).
+## 2. Chạy app
 
----
+Yêu cầu: Python 3.12+, Node.js/npm.
 
-### 3. Khởi chạy Backend (FastAPI)
-Cài đặt thư viện (nếu chưa cài):
 ```bash
 git clone https://github.com/ducanh2006/IT4613-recommender-system-2026.1.git
 cd IT4613-recommender-system-2026.1
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+pip install pytest
 ```
 
-Cài đặt thư viện Python cho toàn bộ dự án:
+### Backend
+
 ```bash
-pip install -r requirements.txt
+.venv/bin/uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
-- **Backend API**: http://127.0.0.1:8000
 
----
+- API: <http://127.0.0.1:8000>
+- Swagger: <http://127.0.0.1:8000/docs>
 
-### 4. Khởi chạy Frontend (ReactJS)
-Mở một cửa sổ terminal mới:
+### Frontend
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-### 3.2. Bốn Interface / Contract quan trọng
+- UI: <http://127.0.0.1:5173>
+- Frontend gọi API tại `http://127.0.0.1:8000` (xem `frontend/src/services/api.js`).
 
-Hệ thống phân định ranh giới rõ ràng thông qua 4 Hợp đồng (Contracts) giúp việc mở rộng thuật toán độc lập hoàn toàn với cơ sở dữ liệu:
+### Tài khoản demo
 
-| STT | Tên Hợp Đồng | File nguồn & Lớp chính | Vai trò & Quy định bắt buộc |
-| :---: | :--- | :--- | :--- |
-| **1** | **Data Contract** | [data.py](backend/app/recommender/contracts/data.py#L132-L165)<br>`Dataset`, `IdMap` | **Chuẩn hóa dữ liệu đầu vào:** Mọi nguồn dữ liệu (CSV MovieLens hay SQLite) đều phải đóng gói thành `Dataset` (gồm 4 cột `[user_id, item_id, rating, timestamp]`, bộ ánh xạ ID 2 chiều `IdMap`). Thuật toán không được tự ý đọc file hay query DB. |
-| **2** | **Behavior Contract** | [behavior.py](backend/app/recommender/contracts/behavior.py#L26-L53)<br>`Recommender`, `RecommenderCapabilities` | **Cam kết năng lực thuật toán:** Bắt buộc có đủ 3 hàm: `fit(data)`, `recommend(request)`, `predict(user, item)` và thuộc tính `capabilities` để runner tự động biết cách kiểm thử. |
-| **3** | **Request & Result** | [recommendation.py](backend/app/recommender/contracts/recommendation.py#L15-L65)<br>`RecommendationRequest`, `RecommendationResult` | **Giao thức hỏi - đáp dự đoán:** Chuẩn hóa đầu vào (`mode`, `user_id`, `top_k`, `exclude_item_ids`) và đầu ra (`RecommendationResult`). Object tự động validate: điểm giảm dần, rank liên tục từ 1..K, không vượt quá `top_k`. |
-| **4** | **Online Contract** | [base.py](backend/app/recommender/base.py#L5-L11)<br>`BaseRecommender` | **Giao tiếp phục vụ Web:** Nhận kết nối `sqlite3.Connection`, trả về `List[Dict]` gồm đầy đủ thông tin phim (`id`, `title`, `poster_url`, `genres`) để FastAPI trả JSON cho React. |
+Mật khẩu chung: `123456`.
 
-### 3.3. Hướng dẫn mở rộng & Thêm thuật toán mới (Hỗ trợ cả AI và Non-AI)
-
-Cơ chế thẻ căn cước **`capabilities: RecommenderCapabilities`** cho phép hệ thống vận hành linh hoạt với mọi dạng thuật toán:
-
-| Loại thuật toán | Ví dụ điển hình | Khai báo `capabilities` | Quy tắc cài đặt trong code |
-| :--- | :--- | :--- | :--- |
-| **Không cần Train (Non-AI)** | Random, Most Popular, Global Mean | `requires_training=False`<br>`supports_rating_prediction=False` | • `fit()`: Chỉ cần lưu lại danh sách ID phim hoặc đếm tần suất đơn giản, return `self`.<br>• `predict()`: Ném lỗi `UnsupportedOperation`. Runner sẽ tự động bỏ qua đo RMSE/MAE. |
-| **Cần Train / Học máy (AI / ML)** | FunkSVD, NCF, Item-KNN, User-KNN | `requires_training=True`<br>`supports_rating_prediction=True` | • `fit()`: Tối ưu ma trận / gradient descent qua các epoch.<br>• `predict()`: Tính điểm rating dự đoán $\hat{r}_{u,i}$. Runner sẽ đo đầy đủ RMSE, MAE. |
-
-**Quy trình 3 bước thêm thuật toán mới:**
-1. Tạo file trong `backend/app/recommender/models/my_model.py` kế thừa [BaseRecommender](backend/app/recommender/models/_base.py#L180).
-2. Đăng ký model trong `evaluation/runner.py` để tham gia Benchmark so sánh tự động.
-3. (Nếu muốn đưa lên Web) Viết 1 class Adapter kế thừa [recommender/base.py](backend/app/recommender/base.py) để ánh xạ ID phim ra thông tin poster từ SQLite.
-
----
-
-### 5. Kiểm chứng tầng gợi ý (tùy chọn)
-```bash
-python scripts/check_recommenders.py
-```
-Kiểm tra artifact, popularity, tính cá nhân hóa, cold-start, determinism và fallback.
-
----
-
-### 6. Tài khoản Demo có sẵn
-
-Sau khi import ML-1M, DB có 10 user demo (mật khẩu chung `123456`):
-
-| Username | ML-1M user | Ghi chú |
+| Username | ML-1M user | Gu chính |
 | :--- | :--- | :--- |
 | `alice` | 4085 | Hành động / viễn tưởng |
 | `bob` | 1926 | Hoạt hình / gia đình |
@@ -121,82 +111,222 @@ Sau khi import ML-1M, DB có 10 user demo (mật khẩu chung `123456`):
 | `ml1m_8` | 549 | Giật gân / tâm lý |
 | `ml1m_9` | 4213 | Hành động |
 
-Lưu ý: `ml1m_4` là **username**, không phải `users.id=4` (id 4 là `charlie`).
-
-### 4.2. Bảng thuật toán trong Khung đánh giá (Track Offline Benchmark)
-
-| Thuật toán | Phân loại | Đặc điểm & Ưu thế kỹ thuật |
-| :--- | :--- | :--- |
-| **FunkSVD** | AI / Matrix Factorization | Phân rã ma trận thưa thành các nhân tử ẩn (latent factors) bằng SGD, tối ưu dự đoán điểm rating (RMSE/MAE thấp). |
-| **Item-KNN** | Collaborative Filtering | Tính độ tương đồng giữa các cặp phim dựa trên hành vi chấm điểm của toàn bộ người dùng. |
-| **User-KNN** | Collaborative Filtering | Tìm nhóm người dùng có sở thích tương đồng (k-láng giềng) để đề xuất phim chéo cho nhau. |
-| **Hybrid** | Mô hình Lai | Kết hợp có trọng số điểm số từ Content-Based và Collaborative Filtering nhằm tận dụng ưu điểm của cả hai. |
-| **Most Popular / Random** | Baseline Đối chứng | Làm mốc chuẩn tối thiểu để so sánh và chứng minh tính hiệu quả của các mô hình AI/ML. |
+`ml1m_4` là **username**, không phải `users.id = 4` (id 4 là `charlie`).
 
 ---
 
-## 7. Hybrid 4 module / 3 tầng (ML-1M)
+## 3. API
 
-Sau khi import, stack hybrid phục vụ `/for-you` trên app. Engine cũ vẫn là fallback
-và vẫn phục vụ trending/similar.
+| Method + path | Chức năng |
+| :--- | :--- |
+| `GET /api/recommendations/for-you?user_id=&top_k=` | Gợi ý cá nhân hoá; hybrid ML-1M nếu có, fallback engine cũ |
+| `GET /api/recommendations/trending?top_k=` | Phim thịnh hành, chỉ 20 phim demo |
+| `GET /api/recommendations/similar/{movie_id}?top_k=` | Phim tương tự; phim ML-1M trả rỗng |
+| `GET /api/movies/banner` | Phim banner |
+| `GET /api/movies/genres` | Danh sách thể loại |
+| `GET /api/movies/by-genre/{genre_id}` | Tối đa 30 phim, demo đứng trước |
+| `GET /api/movies/search?q=` | Tìm kiếm |
+| `GET /api/movies/{movie_id}` | Chi tiết phim |
+| `POST /api/interactions/rate` | Lưu rating |
+| `GET /api/interactions/ratings?user_id=` | Lịch sử rating |
+| `POST /api/interactions/watchlist/toggle` | Bật/tắt watchlist |
+| `POST /api/auth/login`, `/api/auth/register` | Đăng nhập/đăng ký |
+| `GET /api/users` | Danh sách user |
+
+### Hành vi của `/for-you`
+
+- **User đã đăng nhập, có ML-1M mapping:** dùng `ML1MAppService` + hybrid.
+- **Phim 2000+ được ưu tiên:** nửa đầu danh sách (`(top_k+1)//2` slot đầu) là phim
+  `release_year >= 2000`, xếp theo thể loại của gợi ý hybrid rồi năm/rating;
+  nửa sau là hybrid ML-1M. Phim đã rating bị loại.
+- **Guest:** luôn dùng engine demo cũ (demo-only).
+- **Cold user** (`charlie`): KB/popularity của hybrid.
+- **ML-1M mới chủ yếu trước 2000**, nên phần hybrid vẫn thiên phim cũ; ưu tiên
+  2000+ lấy từ 37 phim hiện có trong DB.
+
+### Chọn engine
 
 ```bash
-# 1. Import catalog + 10 user demo (tự backup database/app.db)
-.venv/bin/python -m database.import_ml1m_catalog \
-  --db database/app.db --data-dir data/ml-1m \
-  --movie-count 500 --mapped-users 9 --backup
-
-# 2. Lấy poster còn thiếu (nếu cần)
-.venv/bin/python scripts/fetch_posters.py
-
-# 3. Chạy app
-.venv/bin/uvicorn backend.app.main:app --reload
-cd frontend && npm run dev
+RECSYS_ENGINE=auto   # mặc định: thử ML-1M, lỗi thì fallback demo
+RECSYS_ENGINE=ml1m   # strict: lỗi/không import trả 503
+RECSYS_ENGINE=legacy # luôn dùng engine demo cũ
 ```
 
-Muốn tạo lại artifact hybrid (offline, không cần cho app đã có artifact):
+---
+
+## 4. Dữ liệu và weight trong repo
+
+Đã commit:
+
+- `database/app.db` — DB demo hoàn chỉnh.
+- `data/processed/ml-1m/` — ratings/movies/users/features + manifest.
+- `backend/artifacts/hybrid/lightgcn.pt`, `sasrec.pt`
+- `backend/artifacts/hybrid/*_idmap.json`, `beta.json`, `config.json`,
+  `content_features.npz`
+- `backend/artifacts/demo_popularity.json`, `demo_similarity.npz`,
+  `ml_mapping.json`, `selected_movies.json`
+- Poster URL nằm trong `database/app.db` (TMDB image URLs)
+
+Không commit:
+
+| File/thư mục | Lý do |
+| :--- | :--- |
+| `backend/artifacts/hybrid/val_scores.npz` (~196 MB) | Cache tune, không cần serving; vượt giới hạn file GitHub |
+| `data/ml-25m/` (~1.1 GB) | Raw genome; processed features đã có |
+| `data/ml-1m/` raw (~24 MB) | Chỉ cần khi import/prepare lại từ đầu |
+| `frontend/node_modules/`, `frontend/dist/` | Sinh tự động |
+| Các folder bắt đầu bằng `.` | Không push theo yêu cầu |
+
+Nếu cần tạo lại `val_scores.npz`:
 
 ```bash
+.venv/bin/python scripts/tune_beta.py --reuse-artifacts --min-tuned-users 100
+```
+
+Nếu cần import lại catalog từ raw ML-1M (raw **không có trong repo**):
+
+```bash
+# 1. Tải raw ML-1M + genome ML-25M (script tự tải)
+.venv/bin/python scripts/prepare_ml1m.py
+
+# 2. Import catalog/user/rating
+.venv/bin/python -m database.import_ml1m_catalog \
+  --db database/app.db \
+  --data-dir data/ml-1m \
+  --movie-count 500 \
+  --mapped-users 9 \
+  --backup
+```
+
+`data/ml-25m/` (~1.1 GB) và `data/ml-1m/` raw (~24 MB) không được commit.
+
+Importer chỉ **thêm**, không xoá phim cũ. Rating UI (`source='ui'`) được giữ khi
+import lại; rating `seed_demo`/`ml1m_import` có thể bị thay.
+
+### Poster
+
+```bash
+.venv/bin/python scripts/fetch_posters.py
+```
+
+Script lấy poster TMDB public page (qua Jina Reader), không cần API key; hiện
+500/500 phim ML-1M đã có URL. Ảnh là URL remote, cần internet khi xem UI.
+
+---
+
+## 5. Kết quả offline
+
+Nguồn: `results/hybrid/metrics.csv`, `results/hybrid/report.md`.
+
+| Model | nDCG@10 | Recall@10 |
+| :--- | ---: | ---: |
+| popularity | 0.0092 | 0.0185 |
+| item_knn | 0.0372 | 0.0784 |
+| content_based | 0.0194 | 0.0393 |
+| knowledge_based | 0.0238 | 0.0467 |
+| lightgcn | 0.0244 | 0.0490 |
+| sasrec | 0.1055 | 0.1995 |
+| **hybrid_3tier** | **0.1163** | **0.2172** |
+| hybrid_uniform | 0.0520 | 0.1026 |
+| hybrid_capped_2000 | 0.1082 | 0.1983 |
+| no_cf | 0.1098 | 0.2066 |
+| no_seq | 0.0291 | 0.0584 |
+| no_cb | 0.1124 | 0.2072 |
+
+- Hybrid hơn SASRec: **+0.0108 nDCG@10**, CI `[0.0071, 0.0149]`.
+- β tune trên validation: `cf=0.1, seq=0.8, cb=0.1`, val nDCG@10 `0.1918`,
+  3545 user.
+- Cap serving 2000 làm giảm khoảng `0.0081` nDCG so với full pool.
+- Cold-start cohort: xem `results/hybrid/coldstart_cohorts.csv` và
+  `results/hybrid/report.md`.
+
+---
+
+## 6. Chạy lại pipeline offline
+
+Các lệnh dưới đây cần raw `data/ml-1m/` và genome `data/ml-25m/` (không có sẵn
+trong repo; `prepare_ml1m.py` có thể tải lại):
+
+```bash
+# toàn bộ prepare → tune → eval
 bash scripts/run_all.sh --clean --force
-# hoặc
+
+# hoặc từng bước
 .venv/bin/python scripts/prepare_ml1m.py
 .venv/bin/python scripts/tune_beta.py --min-tuned-users 100
 .venv/bin/python scripts/run_hybrid_eval.py
 ```
 
-Tầng 1 (cascade) lọc cứng bằng Knowledge-Based; Tầng 2 (switching) định tuyến
-`n_train=0` sang KB, `1..4` sang Content-Based, `>=5` sang Tầng 3; Tầng 3 trộn
-LightGCN + SASRec + Content-Based theo β tune trên validation. Benchmark và tune
-chạy pool đầy đủ; dòng `hybrid_capped_2000` chỉ để đo giá của cap serving.
+Scripts chính:
 
-Artifact nằm ở `backend/artifacts/hybrid`: `.pt` + idmap JSON, `beta.json`,
-`val_scores.npz`, `content_features.npz`, `config.json`, `run_manifest.json`.
-Kết quả ở `results/hybrid`; lưới β ở `results/tuning/beta_grid.csv`.
+- `scripts/prepare_ml1m.py` — raw ML-1M + genome → processed.
+- `scripts/tune_beta.py` — cache `val_scores`, lưới β, artifact cuối.
+- `scripts/run_hybrid_eval.py` — benchmark, ablation, cold-start, report.
+- `scripts/coldstart.py` — cohort cold-start độc lập.
+- `scripts/fetch_posters.py` — điền poster TMDB.
+- `scripts/verify_data.py` / `scripts/verify_phase.py` — verification.
 
-Giới hạn đã biết:
+Artifact serving nằm ở `backend/artifacts/hybrid`; report ở `results/hybrid`.
+`val_scores.npz` không có trong repo nên `verify_data`/`check_data_phase3` đầy đủ
+cần tạo lại cache bằng `tune_beta.py` trước.
 
-- **Genome:** cần `ml-25m.zip` (262 MB). Nếu tải lỗi, maturity = NaN và mọi
-  request đặt `max_maturity` trả rỗng (fail-closed); Phase 7 không thể
-  `done-data`, chỉ `done-code` với `known_gap=genome_coverage`.
-- **Cold-start:** ML-1M không có user 0–4 tương tác nên cohort được mô phỏng.
-  SASRec chỉ cắt input sequence, không retrain; LightGCN refit trên reduced
-  train. Bảng cold-start là mô tả, không phải so sánh công bằng tuyệt đối.
-- **Cap:** 2000 chỉ dùng serving; benchmark/tune không cap.
-- **Import ML-1M:** importer chỉ **thêm** phim, không xoá phim cũ; chạy lại với
-  `--movie-count` nhỏ hơn không làm mất phim đã import. Muốn reset phải tự xoá
-  hoặc dùng DB mới.
-- **Rating mới:** `/rate` chỉ cập nhật DB và loại phim khỏi gợi ý; không cập nhật
-  điểm CF/SASRec cho tới khi refit/retrain. Rating UI (`source='ui'`) được giữ
-  khi import lại; rating `seed_demo`/`ml1m_import` có thể bị thay.
-- **Fallback cũ:** với user mapped, engine cũ chỉ còn popularity/content trên 20
-  phim demo vì lịch sử của họ nằm ở catalog ML-1M; fallback không cá nhân hoá mạnh.
-- **Poster/trailer:** poster ML-1M được lấy từ TMDB public page bằng
-  `scripts/fetch_posters.py` (500/500 phim đã có URL); trailer/duration vẫn
-  chưa có. UI có fallback/guard nếu một URL ảnh lỗi.
-- **Engine:** `RECSYS_ENGINE=auto` (mặc định, fallback cũ), `legacy` (luôn cũ),
-  `ml1m` (strict, lỗi trả 503). Guest luôn dùng engine cũ.
-- **Warm-up:** server warm-up hybrid trong background khi DB đã import; request
-  đầu tiên vẫn có thể chậm vài giây do load artifact.
-- **Verification:** `checks_hash` chỉ ràng buộc nhất quán giữa JSON và changelog;
-  kết quả thật nằm trong thư mục gitignore, muốn audit độc lập phải chạy lại
-  `scripts/verify_data.py`.
+---
+
+## 7. Kiểm thử
+
+```bash
+.venv/bin/python -m pytest -q
+# 173 passed
+
+.venv/bin/python -m compileall -q backend database scripts tests
+cd frontend && npm run build
+```
+
+Tài liệu:
+
+- [Spec hybrid](docs/superpowers/specs/2026-11-27-hybrid-4module-3tier-design.md)
+- [Kế hoạch triển khai](docs/superpowers/plans/2026-12-04-hybrid-fix-plan.md)
+- [Verification](docs/superpowers/verification/README.md)
+- [Changelog](CHANGELOG.md)
+
+---
+
+## 8. Cấu trúc repo
+
+```text
+backend/
+  app/
+    api/                 FastAPI routers
+    recommender/
+      contracts/         Dataset, IdMap, request/result
+      hybrid/            cascade, switching, weighted, three_tier
+      models/            LightGCN, SASRec, content, knowledge
+      ml1m_app_service.py
+      hybrid_service.py
+  artifacts/             demo + hybrid artifact
+database/
+  app.db                 DB demo đã import
+  database.sql
+  import_ml1m_catalog.py
+data/processed/ml-1m/    processed data đã commit
+frontend/                React CineVerse
+results/hybrid/          metrics/report/coldstart
+scripts/                 prepare, tune, eval, poster, verify
+tests/                   173 tests
+docs/superpowers/        spec, plan, verification
+```
+
+---
+
+## 9. Giới hạn đã biết
+
+- **ML-1M kết thúc khoảng năm 2000**; hybrid chủ yếu gợi ý phim cũ. Ưu tiên 2000+
+  chỉ lấy từ catalog hiện có (37 phim), chưa có embedding cho phim mới.
+- **Rating mới** chỉ cập nhật DB và loại phim khỏi danh sách gợi ý; không cập nhật
+  điểm CF/SASRec cho tới khi refit/retrain.
+- **Poster** là URL TMDB remote; không có trailer/duration cho phim ML-1M.
+- **Cold-start** `charlie` dùng KB/popularity, không có lịch sử cá nhân.
+- **`val_scores.npz` không được push**; app serving không cần, nhưng verification
+  đầy đủ cần tạo lại.
+- **Frontend gọi API cố định** `http://127.0.0.1:8000`; đổi host phải sửa
+  `frontend/src/services/api.js` hoặc dùng proxy.
