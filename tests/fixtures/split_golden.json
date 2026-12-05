@@ -1,0 +1,18 @@
+{
+  "split_kwargs": {
+    "protocol": "leave_one_out",
+    "min_user_ratings": 5,
+    "min_item_ratings": 5,
+    "seed": 42,
+    "cold_user_ratio": 0.0
+  },
+  "dataset": {
+    "n_users": 20,
+    "n_items": 20,
+    "ratings_per_user": 15,
+    "seed": 7
+  },
+  "train": "203dfbfaf822c09756bfc2c713afd848373d7dad068e3e69d5cd562edc75c331",
+  "validation": "55e362097c15f973add7a83d3ad1ecb6e0bb39c68b7500a933112ef7964e8d08",
+  "test": "ca53c1a51d101686bea6fcc0dd458972f60c087e6cd86bcf6feff3fbb1511dc4"
+}

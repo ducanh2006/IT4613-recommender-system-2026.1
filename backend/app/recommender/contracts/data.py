@@ -197,6 +197,20 @@ class Dataset:
             metadata=metadata,
         )
 
+    def subset_preserve_catalog(
+        self, ratings: pd.DataFrame, name: str | None = None
+    ) -> "Dataset":
+        """Subset ratings while keeping the full id map and static metadata.
+
+        Cold-start simulation needs this: cutting a user's history must not
+        shrink the item catalog or the movie metadata table. The regular
+        ``subset`` already preserves them, but this explicit name documents the
+        contract and gives callers a stable API to target.
+        """
+
+        return self.subset(ratings, name=name)
+
+
     def user_items(self) -> dict[Hashable, frozenset[Hashable]]:
         grouped = self.ratings.groupby("user_id", sort=False)["item_id"].apply(frozenset)
         return grouped.to_dict()

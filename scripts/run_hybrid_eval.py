@@ -8,34 +8,45 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import numpy as np
 import pandas as pd
 
-from backend.app.recommender.hybrid.switching import select_path
+from backend.app.recommender import experiment
 from backend.app.recommender.hybrid.three_tier import HybridRecommender
 from backend.app.recommender.loaders.ml1m import MovieLens1MLoader
 from backend.app.recommender.models import (
     ContentBasedRecommender,
+    ItemKNNRecommender,
     KnowledgeBasedRecommender,
     LightGCNRecommender,
     PopularityRecommender,
     SASRecRecommender,
 )
+from backend.app.recommender.models.artifacts import read_config
+from evaluation.hybrid_report import (
+    METRICS_COLUMNS,
+    METRICS_ROWS,
+    build_hybrid_report,
+    write_run_manifest,
+)
 from evaluation.metrics import evaluate_ranking
+from evaluation.runner import compute_diversity_novelty
 from evaluation.splits import build_split
-from evaluation.stats import holm_bonferroni, paired_bootstrap_delta
+from evaluation.stats import holm_bonferroni, paired_bootstrap_delta, wilcoxon_p
+from scripts.coldstart import evaluate_cold_cohort
 
-MODULE_FACTORIES = {
-    "popularity": lambda seed: PopularityRecommender(),
-    "content_based": lambda seed: ContentBasedRecommender(),
-    "knowledge_based": lambda seed: KnowledgeBasedRecommender(),
-    "lightgcn": lambda seed: LightGCNRecommender(seed=seed),
-    "sasrec": lambda seed: SASRecRecommender(seed=seed),
+ABLATIONS = {
+    "no_cf": lambda beta: (0.0, beta[1], beta[2]),
+    "no_seq": lambda beta: (beta[0], 0.0, beta[2]),
+    "no_cb": lambda beta: (beta[0], beta[1], 0.0),
 }
 
 
-def evaluate_model(model, split, catalog, k, seed):
-    model.fit(split.train, split.validation)
+def _evaluate(model, split, catalog, k, seed, run_id, *, fit=True, load_only=False, label=None):
+    if fit:
+        if load_only:
+            model.fit(split.train, split.validation, load_only=True)
+        else:
+            model.fit(split.train, split.validation)
     result = evaluate_ranking(
         model,
         split.test,
@@ -46,188 +57,225 @@ def evaluate_model(model, split, catalog, k, seed):
         seed=seed,
         split_name="test",
     )
-    return result
-
-
-def coldstart_cohorts(hybrid, split, catalog, k, seed, cohort_size=300):
-    rng = np.random.default_rng(seed)
-    users = sorted(split.test.ratings["user_id"].unique().tolist(), key=str)
-    if len(users) > cohort_size:
-        users = [users[int(idx)] for idx in rng.choice(len(users), size=cohort_size, replace=False)]
-    rows = []
-    train = split.train
-    test = split.test
-    for k_history in (0, 1, 3, 4):
-        keep_frames = []
-        for user_id in users:
-            user_rows = train.ratings[train.ratings["user_id"] == user_id].sort_values(
-                ["timestamp", "item_id"], kind="mergesort"
-            )
-            if k_history > 0:
-                user_rows = user_rows.tail(k_history)
-            keep_frames.append(user_rows)
-        reduced = pd.concat(keep_frames, ignore_index=True) if keep_frames else train.ratings.iloc[0:0]
-        reduced_dataset = train.subset(reduced, name="cold-sim")
-        test_subset = test.ratings[test.ratings["user_id"].isin(users)]
-        test_dataset = test.subset(test_subset, name="cold-sim-test")
-        for name, factory in MODULE_FACTORIES.items():
-            model = factory(seed)
-            model.fit(reduced_dataset)
-            result = evaluate_ranking(
-                model,
-                test_dataset,
-                reduced_dataset,
-                k=k,
-                relevance_threshold=4.0,
-                catalog_item_ids=catalog,
-                seed=seed,
-                split_name="cold_sim",
-            )
-            metrics = result.global_metrics
-            rows.append(
-                {
-                    "k_history": k_history,
-                    "model": name,
-                    "path": select_path(k_history, hybrid.threshold),
-                    "ndcg@10": metrics.get("ndcg_at_k", float("nan")),
-                    "hit@10": metrics.get("hit_rate_at_k", float("nan")),
-                    "n_users": metrics.get("n_users", 0.0),
-                }
-            )
-    return rows
+    diversity, novelty = compute_diversity_novelty(
+        result.samples, split.train, split.train.item_features
+    )
+    metrics = result.global_metrics
+    row = {
+        "model": label or model.name,
+        "ndcg@10": metrics.get("ndcg_at_k", float("nan")),
+        "recall@10": metrics.get("recall_at_k", float("nan")),
+        "hit@10": metrics.get("hit_rate_at_k", float("nan")),
+        "coverage": metrics.get("coverage", float("nan")),
+        "diversity": diversity,
+        "novelty": novelty,
+        "n_users": metrics.get("n_users", 0.0),
+        "run_id": run_id,
+    }
+    return result, row
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate the 3-tier hybrid on the test split")
     parser.add_argument("--data-dir", type=Path, default=Path("data/ml-1m"))
-    parser.add_argument("--processed-dir", type=Path, default=Path("data/processed/ml-1m"))
-    parser.add_argument("--artifacts-dir", type=Path, default=Path("backend/artifacts/hybrid"))
-    parser.add_argument("--out", type=Path, default=Path("results/hybrid"))
+    parser.add_argument("--processed-dir", type=Path, default=experiment.PROCESSED_DIR)
+    parser.add_argument("--artifacts-dir", type=Path, default=experiment.ARTIFACTS_DIR)
+    parser.add_argument("--out", type=Path, default=experiment.HYBRID_RESULTS_DIR)
     parser.add_argument("--k", type=int, default=10)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--skip-coldstart", action="store_true")
+    parser.add_argument("--cold-ks", default="0,1,3,4")
+    parser.add_argument("--cold-epochs", type=int, default=15)
     args = parser.parse_args()
+
+    artifacts_dir = Path(args.artifacts_dir)
+    config_path = artifacts_dir / "config.json"
+    beta_path = artifacts_dir / "beta.json"
+    if not config_path.exists() or not beta_path.exists():
+        raise SystemExit("artifacts/config.json or beta.json missing; run scripts/tune_beta.py first")
+    config = read_config(config_path)
+    beta_payload = json.loads(beta_path.read_text(encoding="utf-8"))
+    run_id = config.get("run_id")
+    if not run_id or beta_payload.get("run_id") != run_id:
+        raise SystemExit("run_id mismatch between config.json and beta.json")
+    tuned = (
+        float(beta_payload["beta_cf"]),
+        float(beta_payload["beta_seq"]),
+        float(beta_payload["beta_cb"]),
+    )
 
     loader = MovieLens1MLoader(args.data_dir, processed_dir=args.processed_dir)
     dataset = loader.load()
-    split = build_split(dataset, protocol="leave_one_out", seed=args.seed)
+    split = build_split(dataset, **experiment.split_kwargs())
     catalog = tuple(sorted(split.train.items, key=str))
 
-    hybrid = HybridRecommender(artifacts_dir=args.artifacts_dir, seed=args.seed)
-    hybrid.fit(split.train, split.validation)
-    hybrid_result = evaluate_ranking(
-        hybrid, split.test, split.train, k=args.k, relevance_threshold=4.0,
-        catalog_item_ids=catalog, seed=args.seed, split_name="test",
-    )
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in (out_dir / "run_manifest.json",):
+        stale.unlink(missing_ok=True)
 
-    beta_payload = json.loads((args.artifacts_dir / "beta.json").read_text(encoding="utf-8"))
-    uniform = HybridRecommender(beta=(1 / 3, 1 / 3, 1 / 3), artifacts_dir=args.artifacts_dir, seed=args.seed)
-    uniform.fit(split.train, split.validation)
-    uniform_result = evaluate_ranking(
-        uniform, split.test, split.train, k=args.k, relevance_threshold=4.0,
-        catalog_item_ids=catalog, seed=args.seed, split_name="test",
-    )
+    results: dict[str, object] = {}
+    rows: list[dict] = []
+    per_user: dict[str, pd.Series] = {}
 
-    rows = []
-    per_user = {}
-    for name, result in [
-        ("hybrid_3tier", hybrid_result),
-        ("hybrid_uniform", uniform_result),
-    ]:
-        per_user[name] = result.per_user.set_index("user_id")["ndcg_at_k"]
-        rows.append({"model": name, **result.global_metrics})
-
-    for name, factory in MODULE_FACTORIES.items():
-        model = factory(args.seed)
-        result = evaluate_model(model, split, catalog, args.k, args.seed)
-        per_user[name] = result.per_user.set_index("user_id")["ndcg_at_k"]
-        rows.append({"model": name, **result.global_metrics})
-
-    ablations = {}
-    for dropped, beta in [
-        ("no_cf", (0.0, beta_payload["beta_seq"], beta_payload["beta_cb"])),
-        ("no_seq", (beta_payload["beta_cf"], 0.0, beta_payload["beta_cb"])),
-        ("no_cb", (beta_payload["beta_cf"], beta_payload["beta_seq"], 0.0)),
-    ]:
-        model = HybridRecommender(beta=beta, artifacts_dir=args.artifacts_dir, seed=args.seed)
-        model.fit(split.train, split.validation)
-        result = evaluate_ranking(
-            model, split.test, split.train, k=args.k, relevance_threshold=4.0,
-            catalog_item_ids=catalog, seed=args.seed, split_name="test",
+    base_factories = {
+        "popularity": lambda: PopularityRecommender(),
+        "item_knn": lambda: ItemKNNRecommender(),
+        "content_based": lambda: ContentBasedRecommender(),
+        "knowledge_based": lambda: KnowledgeBasedRecommender(),
+        "lightgcn": lambda: LightGCNRecommender(
+            seed=args.seed, artifact_path=artifacts_dir / "lightgcn.pt"
+        ),
+        "sasrec": lambda: SASRecRecommender(
+            seed=args.seed, artifact_path=artifacts_dir / "sasrec.pt"
+        ),
+    }
+    for name, factory in base_factories.items():
+        model = factory()
+        load_only = name in {"lightgcn", "sasrec"}
+        result, row = _evaluate(
+            model, split, catalog, args.k, args.seed, run_id, load_only=load_only
         )
-        ablations[dropped] = result.global_metrics["ndcg_at_k"]
-        rows.append({"model": dropped, **result.global_metrics})
+        results[name] = result
+        rows.append(row)
+        per_user[name] = result.per_user.set_index("user_id")["ndcg_at_k"]
+
+    hybrid = HybridRecommender(
+        beta=tuned,
+        seed=args.seed,
+        artifacts_dir=artifacts_dir,
+        max_candidates=None,
+    )
+    hybrid_result, hybrid_row = _evaluate(
+        hybrid, split, catalog, args.k, args.seed, run_id, load_only=True
+    )
+    results["hybrid_3tier"] = hybrid_result
+    rows.append(hybrid_row)
+    per_user["hybrid_3tier"] = hybrid_result.per_user.set_index("user_id")["ndcg_at_k"]
+
+    uniform = HybridRecommender(
+        beta=(1 / 3, 1 / 3, 1 / 3),
+        seed=args.seed,
+        artifacts_dir=artifacts_dir,
+        max_candidates=None,
+    )
+    uniform_result, uniform_row = _evaluate(
+        uniform, split, catalog, args.k, args.seed, run_id, load_only=True, label="hybrid_uniform"
+    )
+    results["hybrid_uniform"] = uniform_result
+    rows.append(uniform_row)
+    per_user["hybrid_uniform"] = uniform_result.per_user.set_index("user_id")["ndcg_at_k"]
+
+    capped = HybridRecommender(
+        beta=tuned,
+        seed=args.seed,
+        artifacts_dir=artifacts_dir,
+        max_candidates=2000,
+    )
+    capped_result, capped_row = _evaluate(
+        capped, split, catalog, args.k, args.seed, run_id, load_only=True, label="hybrid_capped_2000"
+    )
+    results["hybrid_capped_2000"] = capped_result
+    rows.append(capped_row)
+    per_user["hybrid_capped_2000"] = capped_result.per_user.set_index("user_id")["ndcg_at_k"]
+
+    for name, transform in ABLATIONS.items():
+        model = HybridRecommender(
+            beta=transform(tuned),
+            seed=args.seed,
+            artifacts_dir=artifacts_dir,
+            max_candidates=None,
+        )
+        result, row = _evaluate(
+            model, split, catalog, args.k, args.seed, run_id, load_only=True, label=name
+        )
+        results[name] = result
+        rows.append(row)
 
     metrics = pd.DataFrame(rows)
-    args.out.mkdir(parents=True, exist_ok=True)
-    metrics.to_csv(args.out / "metrics.csv", index=False)
+    metrics = metrics.loc[:, METRICS_COLUMNS]
+    if set(metrics["model"]) != set(METRICS_ROWS):
+        raise SystemExit("metrics rows do not match the expected model set")
+    metrics.to_csv(out_dir / "metrics.csv", index=False)
 
-    module_names = list(MODULE_FACTORIES)
-    strongest = max(module_names, key=lambda name: per_user[name].mean())
+    base_models = [name for name in base_factories]
+    strongest = max(base_models, key=lambda name: per_user[name].mean())
     hybrid_values = per_user["hybrid_3tier"]
     strongest_values = per_user[strongest]
     delta, ci_low, ci_high = paired_bootstrap_delta(
         hybrid_values.tolist(), strongest_values.tolist(), n_boot=1000, seed=args.seed
     )
-    p_values = []
-    comparison_models = module_names + ["hybrid_uniform"]
-    for name in comparison_models:
-        other = per_user[name]
-        joined = pd.concat([hybrid_values, other], axis=1, keys=["a", "b"]).dropna()
-        from evaluation.stats import wilcoxon_p
+    comparison_names = [strongest, "hybrid_uniform"]
+    raw_pvalues = []
+    for name in comparison_names:
+        joined = pd.concat(
+            [hybrid_values, per_user[name]], axis=1, keys=["a", "b"]
+        ).dropna()
+        raw_pvalues.append(wilcoxon_p(joined["a"].tolist(), joined["b"].tolist()))
+    adjusted = holm_bonferroni(raw_pvalues)
+    p_values = {
+        name: (raw_pvalues[index], adjusted[index])
+        for index, name in enumerate(comparison_names)
+    }
 
-        p_values.append(wilcoxon_p(joined["a"].tolist(), joined["b"].tolist()))
-    adjusted = holm_bonferroni(p_values)
+    beta_grid_tuning = experiment.BETA_GRID_TUNING
+    if beta_grid_tuning.exists():
+        beta_grid = pd.read_csv(beta_grid_tuning)
+        beta_grid.to_csv(out_dir / "beta_grid.csv", index=False)
+    else:
+        beta_grid = pd.DataFrame()
 
-    cold_rows = coldstart_cohorts(hybrid, split, catalog, args.k, args.seed)
-    pd.DataFrame(cold_rows).to_csv(args.out / "coldstart_cohorts.csv", index=False)
-
-    lines = [
-        "# Hybrid 3-tier Evaluation",
-        "",
-        f"- Split: leave_one_out, k={args.k}, seed={args.seed}",
-        f"- Beta (tuned): cf={beta_payload['beta_cf']} seq={beta_payload['beta_seq']} cb={beta_payload['beta_cb']} "
-        f"(val ndcg@10={beta_payload['val_ndcg@10']:.4f})",
-        "",
-        "## Test metrics",
-        "",
-        "| model | ndcg@10 | recall@10 | hit@10 | coverage |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for row in rows:
-        lines.append(
-            f"| {row['model']} | {row['ndcg_at_k']:.4f} | {row['recall_at_k']:.4f} | "
-            f"{row['hit_rate_at_k']:.4f} | {row['coverage']:.4f} |"
+    cold_frame = None
+    if not args.skip_coldstart:
+        cold_frame = evaluate_cold_cohort(
+            dataset,
+            split,
+            artifacts_dir=artifacts_dir,
+            cold_ks=tuple(int(value) for value in args.cold_ks.split(",") if value.strip()),
+            cold_epochs=args.cold_epochs,
+            seed=args.seed,
+            run_id=run_id,
         )
-    lines += [
-        "",
-        "## Ablation (read-only on test)",
-        "",
-        "| dropped | ndcg@10 |",
-        "| --- | --- |",
-    ]
-    for name, value in ablations.items():
-        lines.append(f"| {name} | {value:.4f} |")
-    lines += [
-        "",
-        "## Significance vs strongest module",
-        "",
-        f"- Strongest module: `{strongest}`",
-        f"- Hybrid vs strongest: delta={delta:.4f} [{ci_low:.4f}, {ci_high:.4f}]",
-        "",
-        "| comparison | p | p_holm |",
-        "| --- | --- | --- |",
-    ]
-    for name, p_value, p_adjusted in zip(comparison_models, p_values, adjusted):
-        lines.append(f"| hybrid vs {name} | {p_value:.4f} | {p_adjusted:.4f} |")
-    lines += [
-        "",
-        "## Cold-start simulation",
-        "",
-        "See `coldstart_cohorts.csv` for per-root metrics by history cut.",
-        "",
-    ]
-    (args.out / "report.md").write_text("\n".join(lines), encoding="utf-8")
-    print(f"Wrote hybrid evaluation to {args.out}")
+        cold_frame.to_csv(out_dir / "coldstart_cohorts.csv", index=False)
+    else:
+        (out_dir / "coldstart_cohorts.csv").unlink(missing_ok=True)
+
+    report = build_hybrid_report(
+        metrics,
+        beta_payload=beta_payload,
+        strongest=strongest,
+        delta=delta,
+        ci_low=ci_low,
+        ci_high=ci_high,
+        p_values=p_values,
+        coldstart=cold_frame,
+        run_id=run_id,
+    )
+    (out_dir / "report.md").write_text(report, encoding="utf-8")
+
+    run_config = dict(config)
+    run_config.update(
+        {
+            "run_id": run_id,
+            "evaluated": True,
+            "metrics_file": str(out_dir / "metrics.csv"),
+            "report_file": str(out_dir / "report.md"),
+            "coldstart_skipped": bool(args.skip_coldstart),
+            "beta_grid_file": str(out_dir / "beta_grid.csv") if not beta_grid.empty else None,
+        }
+    )
+    (out_dir / "run_config.json").write_text(
+        json.dumps(run_config, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    write_run_manifest(
+        out_dir / "run_manifest.json",
+        artifacts_dir=artifacts_dir,
+        results_dir=out_dir,
+        run_id=run_id,
+        config=run_config,
+        extra_files=(experiment.BETA_GRID_TUNING,),
+    )
+    print(f"Wrote hybrid evaluation to {out_dir} (run={run_id})")
 
 
 if __name__ == "__main__":

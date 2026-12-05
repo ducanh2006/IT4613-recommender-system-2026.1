@@ -52,3 +52,32 @@ def test_sasrec_is_deterministic():
     first.fit(dataset)
     second.fit(dataset)
     assert first.recommend(request).item_ids == second.recommend(request).item_ids
+
+def test_sasrec_inference_context_empty_sequence_does_not_fallback():
+    dataset = make_dataset(8, 10, 6)
+    model = SASRecRecommender(maxlen=5, hidden=8, heads=2, blocks=1, ffn=16, epochs=1)
+    model.fit(dataset)
+    user = 1
+    before = model.score_candidates(user, dataset.id_map.item_ids)
+    assert before
+    with model.inference_context({user: []}):
+        assert model.score_candidates(user, dataset.id_map.item_ids) == {}
+    after = model.score_candidates(user, dataset.id_map.item_ids)
+    assert after.keys() == before.keys()
+
+
+def test_sasrec_artifact_roundtrip_and_load_only(tmp_path):
+    dataset = make_dataset(8, 10, 6)
+    path = tmp_path / "sasrec.pt"
+    first = SASRecRecommender(maxlen=5, hidden=8, heads=2, blocks=1, ffn=16, epochs=1, artifact_path=path)
+    first.fit(dataset)
+    assert path.exists()
+    second = SASRecRecommender(maxlen=5, hidden=8, heads=2, blocks=1, ffn=16, epochs=1, artifact_path=path)
+    second.fit(dataset, load_only=True)
+    request = RecommendationRequest(
+        mode=RecommendationMode.PERSONALIZED,
+        user_id=1,
+        top_k=3,
+        candidate_item_ids=dataset.id_map.item_ids,
+    )
+    assert first.recommend(request).item_ids == second.recommend(request).item_ids

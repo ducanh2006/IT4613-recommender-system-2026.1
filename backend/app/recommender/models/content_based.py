@@ -98,6 +98,22 @@ class ContentBasedRecommender(BaseRecommender):
             scores[item_id] = float(vector @ self.feature_matrix[idx])
         return scores
 
+    def score_candidates(self, user_id: Hashable, candidates) -> dict[Hashable, float]:
+        if self.feature_matrix.shape[1] == 0 or user_id not in self.seen_items:
+            return {}
+        user_idx = self.user_index.get(user_id)
+        if user_idx is None:
+            return {}
+        profile = self.user_profiles[user_idx]
+        if not np.any(profile):
+            return {}
+        scores: dict[Hashable, float] = {}
+        for item_id in candidates:
+            item_idx = self.item_index.get(item_id)
+            if item_idx is not None:
+                scores[item_id] = float(profile @ self.feature_matrix[item_idx])
+        return scores
+
     def recommend(self, request: RecommendationRequest) -> RecommendationResult:
         self._check_mode(request)
         if request.mode is RecommendationMode.SIMILAR:

@@ -42,7 +42,6 @@ MATURE_TAGS: frozenset[str] = frozenset(
         "murder",
         "rape",
         "alcohol",
-        "profanity",
         "blood",
     }
 )
@@ -84,19 +83,38 @@ class GenomeTable:
         }
 
 
-def load_genome(scores_path: str | Path, tags_path: str | Path) -> GenomeTable:
-    tags: dict[int, str] = {}
-    with Path(tags_path).open("r", encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            tags[int(row["tagId"])] = row["tag"]
+def load_genome(
+    scores_path: str | Path,
+    tags_path: str | Path,
+    item_ids: Sequence[int] | None = None,
+) -> GenomeTable:
+    """Load genome tags/scores, optionally restricted to a movie-id set.
 
+    ``genome-scores.csv`` of ml-25m has ~15M rows. A chunked pandas reader is
+    used instead of ``csv.DictReader`` because the pure-Python reader takes
+    minutes on that file; filtering still happens before the nested dict is
+    built, so memory stays bounded by the ML-1M subset.
+    """
+
+    tags_frame = pd.read_csv(tags_path)
+    tags = {
+        int(row.tagId): str(row.tag)
+        for row in tags_frame.itertuples(index=False)
+    }
+
+    wanted = set(int(item_id) for item_id in item_ids) if item_ids is not None else None
     scores: dict[int, dict[int, float]] = {}
-    with Path(scores_path).open("r", encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            movie_id = int(row["movieId"])
-            tag_id = int(row["tagId"])
-            relevance = float(row["relevance"])
-            scores.setdefault(movie_id, {})[tag_id] = relevance
+    reader = pd.read_csv(
+        scores_path,
+        usecols=["movieId", "tagId", "relevance"],
+        dtype={"movieId": "int64", "tagId": "int32", "relevance": "float64"},
+        chunksize=1_000_000,
+    )
+    for chunk in reader:
+        if wanted is not None:
+            chunk = chunk[chunk["movieId"].isin(wanted)]
+        for movie_id, tag_id, relevance in chunk.itertuples(index=False, name=None):
+            scores.setdefault(int(movie_id), {})[int(tag_id)] = float(relevance)
     return GenomeTable(tags=tags, scores=scores)
 
 

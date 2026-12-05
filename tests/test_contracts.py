@@ -127,3 +127,12 @@ def test_dataset_split_overlap_is_rejected(tiny_dataset):
             protocol="temporal",
             seed=1,
         )
+
+
+def test_subset_preserve_catalog_keeps_metadata_and_id_map(tiny_dataset):
+    trimmed = tiny_dataset.ratings.iloc[:3]
+    subset = tiny_dataset.subset_preserve_catalog(trimmed, name="trimmed")
+    assert subset.id_map.item_ids == tiny_dataset.id_map.item_ids
+    assert subset.item_features is tiny_dataset.item_features
+    assert subset.metadata["item_titles"] == tiny_dataset.metadata["item_titles"]
+    assert subset.n_ratings == 3

@@ -83,3 +83,24 @@ def test_lsa_features_reduces_dimensions():
     assert reduced.matrix.shape[1] == 4
     norms = np.linalg.norm(reduced.matrix, axis=1)
     assert np.allclose(norms, 1.0)
+
+def test_load_genome_filters_items(tmp_path):
+    scores, tags = write_genome(tmp_path)
+    genome = load_genome(scores, tags, item_ids=[1])
+    assert genome.has_genome(1)
+    assert not genome.has_genome(2)
+
+
+def test_coverage_reports_missing_items(tmp_path):
+    from backend.app.recommender.features.tag_genome import genome_coverage
+
+    scores, tags = write_genome(tmp_path)
+    genome = load_genome(scores, tags)
+    ratings = pd.DataFrame(
+        {"user_id": [1, 2, 3], "item_id": [1, 2, 99], "rating": [5.0, 4.0, 3.0]}
+    )
+    coverage = genome_coverage(genome, [1, 2, 99], ratings)
+    assert coverage["n_items"] == 3
+    assert coverage["n_covered"] == 2
+    assert coverage["coverage_ratio"] == 2 / 3
+    assert 99 in coverage["top_missing_item_ids"]

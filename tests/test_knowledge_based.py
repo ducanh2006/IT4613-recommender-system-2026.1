@@ -82,3 +82,14 @@ def test_knowledge_based_recommend_obeys_contract():
     result = model.recommend(request)
     assert len(result) <= 3
     assert not set(result.item_ids).intersection(seen)
+
+def test_kb_item_meta_covers_full_catalog_after_history_cut():
+    dataset = make_dataset(8, 10, 6)
+    missing = dataset.id_map.item_ids[0]
+    reduced = dataset.subset_preserve_catalog(
+        dataset.ratings[dataset.ratings["item_id"] != missing]
+    )
+    model = KnowledgeBasedRecommender().fit(reduced)
+    assert model.item_meta is not None
+    assert model.item_meta.item_ids == dataset.id_map.item_ids
+    assert model.item_meta.votes(missing) == 0

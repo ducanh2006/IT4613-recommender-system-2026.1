@@ -54,3 +54,33 @@ def test_lightgcn_is_deterministic():
     second.fit(dataset)
     assert first.recommend(request).item_ids == second.recommend(request).item_ids
     assert np.allclose(first.user_emb, second.user_emb)
+
+def test_lightgcn_artifact_roundtrip_and_load_only(tmp_path):
+    dataset = make_dataset(8, 10, 6)
+    path = tmp_path / "lightgcn.pt"
+    first = LightGCNRecommender(dim=8, layers=2, epochs=1, artifact_path=path)
+    first.fit(dataset)
+    assert path.exists()
+    second = LightGCNRecommender(dim=8, layers=2, epochs=1, artifact_path=path)
+    second.fit(dataset, load_only=True)
+    assert np.allclose(first.user_emb, second.user_emb)
+
+
+def test_lightgcn_load_only_rejects_mismatched_ids(tmp_path):
+    import pytest
+    from backend.app.recommender.contracts import Dataset, IdMap
+
+    dataset = make_dataset(8, 10, 6)
+    path = tmp_path / "lightgcn.pt"
+    LightGCNRecommender(dim=8, layers=2, epochs=1, artifact_path=path).fit(dataset)
+    reordered = Dataset(
+        "reordered",
+        dataset.ratings,
+        IdMap.from_ids([8, 7, 6, 5, 4, 3, 2, 1], dataset.id_map.item_ids),
+        dataset.item_features,
+        dataset.metadata,
+    )
+    with pytest.raises(ValueError):
+        LightGCNRecommender(dim=8, layers=2, epochs=1, artifact_path=path).fit(
+            reordered, load_only=True
+        )

@@ -24,15 +24,11 @@ from backend.app.recommender.models import (
     GlobalMeanRecommender,
     HybridRecommender,
     ItemKNNRecommender,
-    KnowledgeBasedRecommender,
-    LightGCNRecommender,
     MostPopularRecommender,
     PopularityRecommender,
     RandomRecommender,
-    SASRecRecommender,
     UserKNNRecommender,
 )
-from backend.app.recommender.hybrid.three_tier import HybridRecommender as Hybrid3TierRecommender
 
 from evaluation.metrics import (
     EvaluationResult,
@@ -73,10 +69,6 @@ def model_factories(seed: int) -> dict[str, Callable[[], Recommender]]:
         "item_knn": ItemKNNRecommender,
         "funk_svd": lambda: FunkSVDRecommender(seed=seed),
         "hybrid": lambda: HybridRecommender(seed=seed),
-        "knowledge_based": KnowledgeBasedRecommender,
-        "lightgcn": lambda: LightGCNRecommender(seed=seed),
-        "sasrec": lambda: SASRecRecommender(seed=seed),
-        "hybrid_3tier": lambda: Hybrid3TierRecommender(seed=seed),
     }
 
 

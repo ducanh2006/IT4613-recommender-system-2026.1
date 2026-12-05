@@ -197,8 +197,26 @@ class BaseRecommender:
         data: Dataset,
         validation: Dataset | None = None,
     ) -> "BaseRecommender":
-        self.seen_items = data.user_items()
+        self.set_seen_items(data)
         return self
+
+    def set_seen_items(self, data: Dataset) -> None:
+        self.seen_items = data.user_items()
+
+    def score_candidates(
+        self, user_id: Hashable, candidates: Iterable[Hashable]
+    ) -> dict[Hashable, float]:
+        """Pure scoring for exactly ``candidates``.
+
+        Implementations return ``{}`` when the module cannot score the user at
+        all. Otherwise they return scores only for candidates inside the
+        module's item space; they must not filter seen items, truncate top-k,
+        or invent a neutral score for unknown items.
+        """
+
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement pure score_candidates"
+        )
 
     def _fit_popularity(self, data: Dataset) -> None:
         stats = popularity_stats(data)

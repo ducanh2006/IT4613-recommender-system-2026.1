@@ -18,6 +18,12 @@ from ._base import (
     rank_scores,
     resolve_candidate_items,
 )
+from .artifacts import (
+    ArtifactMismatchError,
+    idmap_hash,
+    validate_sidecar,
+    write_sidecar,
+)
 
 DEFAULT_ARTIFACT_DIR = Path("backend/artifacts/hybrid")
 
@@ -57,15 +63,26 @@ class LightGCNRecommender(BaseRecommender):
         self,
         data: Dataset,
         validation: Dataset | None = None,
+        *,
+        force_retrain: bool = False,
+        load_only: bool = False,
     ) -> "LightGCNRecommender":
         super().fit(data, validation)
         self._fit_popularity(data)
-        if self.artifact_path is not None and self.artifact_path.exists():
-            self._load_artifact()
-            return self
+        if self.artifact_path is not None and self.artifact_path.exists() and not force_retrain:
+            try:
+                self._load_artifact(data)
+                return self
+            except ArtifactMismatchError:
+                if load_only:
+                    raise
+        if load_only:
+            raise FileNotFoundError(
+                f"lightgcn artifact is missing or invalid: {self.artifact_path}"
+            )
         self._train(data)
         if self.artifact_path is not None:
-            self._save_artifact()
+            self._save_artifact(data)
         return self
 
     def _interactions(self, data: Dataset) -> tuple[np.ndarray, np.ndarray]:
@@ -95,7 +112,7 @@ class LightGCNRecommender(BaseRecommender):
         rows = np.concatenate([user_idx, item_idx + n_users, np.arange(n_nodes)])
         cols = np.concatenate([item_idx + n_users, user_idx, np.arange(n_nodes)])
         values = np.ones(len(rows), dtype=np.float32)
-        from scipy.sparse import coo_matrix
+        from scipy.sparse import coo_matrix, diags
 
         adjacency = coo_matrix(
             (values, (rows, cols)), shape=(n_nodes, n_nodes), dtype=np.float32
@@ -103,12 +120,13 @@ class LightGCNRecommender(BaseRecommender):
         degree = np.asarray(adjacency.sum(axis=1)).flatten()
         degree_inv_sqrt = np.zeros_like(degree)
         np.power(degree, -0.5, out=degree_inv_sqrt, where=degree > 0)
-        from scipy.sparse import diags
-
         normalized = diags(degree_inv_sqrt) @ adjacency @ diags(degree_inv_sqrt)
         indices = torch.from_numpy(np.vstack(normalized.nonzero()))
-        shape = torch.Size(normalized.shape)
-        norm_adj = torch.sparse_coo_tensor(indices, torch.from_numpy(normalized.data.astype(np.float32)), shape).coalesce()
+        norm_adj = torch.sparse_coo_tensor(
+            indices,
+            torch.from_numpy(normalized.data.astype(np.float32)),
+            torch.Size(normalized.shape),
+        ).coalesce()
 
         user_emb = torch.nn.Parameter(
             torch.empty(n_users, self.dim, dtype=torch.float32).normal_(0.0, 0.1)
@@ -134,20 +152,20 @@ class LightGCNRecommender(BaseRecommender):
                 i_t = torch.from_numpy(i).long()
                 neg_t = torch.from_numpy(neg).long()
 
-                u_emb = self._propagate(user_emb, item_emb, norm_adj, device)
-                pos = (u_emb[u_t] * u_emb[i_t + n_users]).sum(dim=1)
-                neg_score = (u_emb[u_t] * u_emb[neg_t + n_users]).sum(dim=1)
+                propagated = self._propagate(user_emb, item_emb, norm_adj)
+                pos = (propagated[u_t] * propagated[i_t + n_users]).sum(dim=1)
+                neg_score = (propagated[u_t] * propagated[neg_t + n_users]).sum(dim=1)
                 loss = -torch.nn.functional.logsigmoid(pos - neg_score).mean()
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
 
         with torch.no_grad():
-            final = self._propagate(user_emb, item_emb, norm_adj, device)
+            final = self._propagate(user_emb, item_emb, norm_adj)
         self.user_emb = final[:n_users].cpu().numpy().astype(np.float32)
         self.item_emb = final[n_users:].cpu().numpy().astype(np.float32)
 
-    def _propagate(self, user_emb, item_emb, norm_adj, device):
+    def _propagate(self, user_emb, item_emb, norm_adj):
         import torch
 
         all_emb = torch.cat([user_emb, item_emb], dim=0)
@@ -165,9 +183,21 @@ class LightGCNRecommender(BaseRecommender):
         scores: dict[Hashable, float] = {}
         for item_id in candidates:
             item_idx = self.item_index.get(item_id)
-            if item_idx is None:
-                scores[item_id] = 0.0
-            else:
+            if item_idx is not None:
+                scores[item_id] = float(vector @ self.item_emb[item_idx])
+        return scores
+
+    def score_candidates(
+        self, user_id: Hashable, candidates
+    ) -> dict[Hashable, float]:
+        user_idx = self.user_index.get(user_id)
+        if user_idx is None or user_idx not in self.trained_users or self.user_emb.size == 0:
+            return {}
+        vector = self.user_emb[user_idx]
+        scores: dict[Hashable, float] = {}
+        for item_id in candidates:
+            item_idx = self.item_index.get(item_id)
+            if item_idx is not None:
                 scores[item_id] = float(vector @ self.item_emb[item_idx])
         return scores
 
@@ -179,7 +209,8 @@ class LightGCNRecommender(BaseRecommender):
         if not candidates:
             return build_result(self.name, self.version, request, [])
         scores = self._scores(request.user_id, candidates)
-        cold = request.user_id not in self.trained_users
+        request_user_idx = self.user_index.get(request.user_id)
+        cold = request_user_idx not in self.trained_users
         ranked = rank_scores(scores, request, tie_breakers=self.popularity_scores)
         return build_result(
             self.name,
@@ -190,7 +221,7 @@ class LightGCNRecommender(BaseRecommender):
             fallback_used=bool(cold),
         )
 
-    def _save_artifact(self) -> None:
+    def _save_artifact(self, data: Dataset) -> None:
         assert self.artifact_path is not None
         import torch
 
@@ -199,8 +230,8 @@ class LightGCNRecommender(BaseRecommender):
             {
                 "user_emb": torch.from_numpy(self.user_emb),
                 "item_emb": torch.from_numpy(self.item_emb),
-                "user_index": self.user_index,
-                "item_index": self.item_index,
+                "user_ids": list(data.id_map.idx_to_user),
+                "item_ids": list(data.id_map.idx_to_item),
                 "trained_users": list(self.trained_users),
                 "config": {
                     "dim": self.dim,
@@ -211,15 +242,30 @@ class LightGCNRecommender(BaseRecommender):
             },
             self.artifact_path,
         )
+        write_sidecar(
+            self.artifact_path,
+            data,
+            model=self.name,
+            idmap_hash_value=idmap_hash(data),
+        )
 
-    def _load_artifact(self) -> None:
+    def _load_artifact(self, data: Dataset) -> None:
         assert self.artifact_path is not None
         import torch
 
+        expected_hash = idmap_hash(data)
+        validate_sidecar(
+            self.artifact_path,
+            data,
+            idmap_hash_value=expected_hash,
+            require_processed=False,
+        )
         payload = torch.load(self.artifact_path, map_location="cpu", weights_only=False)
         self.user_emb = payload["user_emb"].numpy().astype(np.float32)
         self.item_emb = payload["item_emb"].numpy().astype(np.float32)
-        self.user_index = {key: int(value) for key, value in payload["user_index"].items()}
-        self.item_index = {key: int(value) for key, value in payload["item_index"].items()}
+        self.user_index = dict(data.id_map.user_to_idx)
+        self.item_index = dict(data.id_map.item_to_idx)
         self.trained_users = set(int(value) for value in payload["trained_users"])
-        self.known_items = tuple(self.item_index.keys())
+        self.known_items = tuple(data.id_map.item_ids)
+        if self.user_emb.shape[0] != data.id_map.n_users or self.item_emb.shape[0] != data.id_map.n_items:
+            raise ArtifactMismatchError("lightgcn embedding shape does not match dataset")

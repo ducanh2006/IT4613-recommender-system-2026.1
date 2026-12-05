@@ -31,6 +31,9 @@ def test_ml1m_loader_raw(tmp_path):
     assert dataset.n_users == 2
     assert dataset.n_items == 2
     assert dataset.metadata["release_years"][10] == 1995
+    assert np.isnan(dataset.metadata["item_maturity"][10])
+    assert dataset.metadata["user_demographics"][1]["gender"] == "F"
+    assert "processed_data_hash" in dataset.metadata
     assert dataset.metadata["release_years"][11] == 2000
     assert dataset.metadata["item_genres"][10] == frozenset({"Action", "Drama"})
     assert dataset.item_features is not None
@@ -63,8 +66,23 @@ def test_ml1m_loader_processed(tmp_path):
         }
     )
     movies.to_csv(processed / "movies.csv", index=False)
+    users = pd.DataFrame(
+        {
+            "user_id": [1, 2],
+            "gender": ["F", "M"],
+            "age": [25, 30],
+            "occupation": [1, 2],
+            "zip": ["10000", "20000"],
+        }
+    )
+    users.to_csv(processed / "users.csv", index=False)
     matrix = np.eye(2, 19, dtype=np.float32)
-    np.savez_compressed(processed / "item_features.npz", matrix=matrix)
+    np.savez_compressed(
+        processed / "item_features.npz",
+        matrix=matrix,
+        feature_names=np.asarray([f"g{i}" for i in range(19)]),
+        item_ids=np.asarray([10, 11], dtype=np.int64),
+    )
     (processed / "feature_names.json").write_text(
         json.dumps([f"g{i}" for i in range(19)]), encoding="utf-8"
     )
@@ -74,3 +92,6 @@ def test_ml1m_loader_processed(tmp_path):
     assert dataset.item_features is not None
     assert dataset.item_features.n_features == 19
     assert dataset.metadata["release_years"][10] == 1995
+    assert dataset.metadata["item_maturity"][10] == 0.1
+    assert dataset.metadata["user_demographics"][1]["gender"] == "F"
+    assert "processed_data_hash" in dataset.metadata

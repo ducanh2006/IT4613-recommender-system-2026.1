@@ -29,7 +29,10 @@ from .cascade import cascade_candidates
 from .switching import select_path
 from .weighted import combine
 
-DEFAULT_ARTIFACTS_DIR = Path("backend/artifacts/hybrid")
+try:
+    from ..experiment import ARTIFACTS_DIR as DEFAULT_ARTIFACTS_DIR
+except Exception:  # pragma: no cover - keeps old imports working
+    DEFAULT_ARTIFACTS_DIR = Path("backend/artifacts/hybrid")
 
 
 class HybridRecommender(BaseRecommender):
@@ -43,28 +46,42 @@ class HybridRecommender(BaseRecommender):
         self,
         beta: tuple[float, float, float] | None = None,
         threshold: int = 5,
-        max_candidates: int = 2000,
+        max_candidates: int | None = 2000,
         seed: int = 42,
         artifacts_dir: Path | None = None,
         content_features: str = "tfidf",
+        *,
+        cf: LightGCNRecommender | None = None,
+        seq: SASRecRecommender | None = None,
+        cb: ContentBasedRecommender | None = None,
+        kb: KnowledgeBasedRecommender | None = None,
     ) -> None:
         super().__init__()
         self.threshold = int(threshold)
-        self.max_candidates = int(max_candidates)
+        if max_candidates is not None and int(max_candidates) < 1:
+            raise ValueError("max_candidates must be at least 1 or None")
+        self.max_candidates = None if max_candidates is None else int(max_candidates)
         self.seed = int(seed)
-        self.artifacts_dir = Path(artifacts_dir) if artifacts_dir is not None else DEFAULT_ARTIFACTS_DIR
+        self.artifacts_dir = (
+            Path(artifacts_dir) if artifacts_dir is not None else Path(DEFAULT_ARTIFACTS_DIR)
+        )
         self.content_features = content_features
         self.beta = self._resolve_beta(beta)
-        self.constraints: RecommendationConstraints | None = None
 
-        self.cf = LightGCNRecommender(seed=seed, artifact_path=self.artifacts_dir / "lightgcn.pt")
-        self.seq = SASRecRecommender(seed=seed, artifact_path=self.artifacts_dir / "sasrec.pt")
-        self.cb = ContentBasedRecommender()
-        self.kb = KnowledgeBasedRecommender()
+        self.cf = cf or LightGCNRecommender(
+            seed=seed, artifact_path=self.artifacts_dir / "lightgcn.pt"
+        )
+        self.seq = seq or SASRecRecommender(
+            seed=seed, artifact_path=self.artifacts_dir / "sasrec.pt"
+        )
+        self.cb = cb or ContentBasedRecommender()
+        self.kb = kb or KnowledgeBasedRecommender()
         self.item_meta: ItemMetadataTable | None = None
         self.n_train: dict[Hashable, int] = {}
 
-    def _resolve_beta(self, beta: tuple[float, float, float] | None) -> tuple[float, float, float]:
+    def _resolve_beta(
+        self, beta: tuple[float, float, float] | None
+    ) -> tuple[float, float, float]:
         if beta is not None:
             if len(beta) != 3:
                 raise ValueError("beta must be a 3-tuple (cf, seq, cb)")
@@ -82,115 +99,122 @@ class HybridRecommender(BaseRecommender):
             )
         return (1 / 3, 1 / 3, 1 / 3)
 
-    def set_constraints(self, constraints: RecommendationConstraints | None) -> None:
-        self.constraints = constraints
-
     def fit(
         self,
         data: Dataset,
         validation: Dataset | None = None,
+        *,
+        fit_components: bool = True,
+        force_retrain: bool = False,
+        load_only: bool = False,
     ) -> "HybridRecommender":
         super().fit(data, validation)
         self._fit_popularity(data)
-        self.cb.fit(data, validation)
-        self.cf.fit(data, validation)
-        self.seq.fit(data, validation)
-        self.kb.fit(data, validation)
+        if fit_components:
+            self.cb.fit(data, validation)
+            self.cf.fit(
+                data,
+                validation,
+                force_retrain=force_retrain,
+                load_only=load_only,
+            )
+            self.seq.fit(
+                data,
+                validation,
+                force_retrain=force_retrain,
+                load_only=load_only,
+            )
+            self.kb.fit(data, validation)
         self.item_meta = self.kb.item_meta
         self.known_items = tuple(data.id_map.item_ids)
         counts = data.ratings.groupby("user_id").size()
         self.n_train = {key: int(value) for key, value in counts.items()}
         return self
 
-    def _candidate_scores(
+    def module_scores(
         self,
         user_id: Hashable | None,
         candidates: tuple[Hashable, ...],
     ) -> dict[str, np.ndarray]:
-        arrays: dict[str, np.ndarray] = {}
+        """Raw per-module scores aligned to ``candidates``.
+
+        Missing candidates are ``np.nan``; modules that cannot score the user
+        are omitted entirely. All model access goes through the public
+        ``score_candidates`` contract.
+        """
+
         if user_id is None:
-            return arrays
-
-        cf_scores = self.cf._scores(user_id, candidates)
-        if user_id in getattr(self.cf, "trained_users", set()):
-            arrays["cf"] = np.array(
-                [cf_scores.get(item_id, 0.0) for item_id in candidates], dtype=float
-            )
-
-        user_idx = self.seq.user_index.get(user_id)
-        sequence = self.seq.user_sequences.get(user_idx, []) if user_idx is not None else []
-        if sequence and self.seq._model is not None:
-            logits = self.seq._score_user(sequence)
-            arrays["seq"] = np.array(
-                [
-                    float(logits[self.seq.item_index[item_id]])
-                    if item_id in self.seq.item_index
-                    else 0.0
-                    for item_id in candidates
-                ],
-                dtype=float,
-            )
-
-        content_idx = self.cb.user_index.get(user_id)
-        if content_idx is not None:
-            profile = self.cb.user_profiles[content_idx]
-            if np.any(profile):
-                arrays["cb"] = np.array(
-                    [
-                        float(profile @ self.cb.feature_matrix[self.cb.item_index[item_id]])
-                        if item_id in self.cb.item_index
-                        else 0.0
-                        for item_id in candidates
-                    ],
-                    dtype=float,
-                )
+            return {}
+        arrays: dict[str, np.ndarray] = {}
+        for key, module in (("cf", self.cf), ("seq", self.seq), ("cb", self.cb)):
+            scores = module.score_candidates(user_id, candidates)
+            if not scores:
+                continue
+            values = np.full(len(candidates), np.nan, dtype=float)
+            for index, item_id in enumerate(candidates):
+                if item_id in scores:
+                    values[index] = float(scores[item_id])
+            arrays[key] = values
         return arrays
 
     def _cold_kb_scores(self, candidates: tuple[Hashable, ...]) -> dict[Hashable, float]:
         wr = np.array(
-            [self.kb.wr_scores.get(item_id, 0.0) for item_id in candidates], dtype=float
+            [self.kb.weighted_ratings.get(item_id, 0.0) for item_id in candidates],
+            dtype=float,
         )
         pop = np.array(
-            [self.popularity_scores.get(item_id, 0.0) for item_id in candidates], dtype=float
+            [self.popularity_scores.get(item_id, 0.0) for item_id in candidates],
+            dtype=float,
         )
         wr_norm = min_max_normalize(wr)
         pop_norm = min_max_normalize(pop)
         combined = 0.6 * wr_norm + 0.4 * pop_norm
-        return {item_id: float(combined[idx]) for idx, item_id in enumerate(candidates)}
+        return {
+            item_id: float(combined[index])
+            for index, item_id in enumerate(candidates)
+        }
 
     def _sparse_cb_scores(
         self,
         user_id: Hashable,
         candidates: tuple[Hashable, ...],
     ) -> dict[Hashable, float]:
-        user_idx = self.cb.user_index.get(user_id)
-        if user_idx is None:
-            return {item_id: 0.0 for item_id in candidates}
-        profile = self.cb.user_profiles[user_idx]
-        scores: dict[Hashable, float] = {}
-        for item_id in candidates:
-            item_idx = self.cb.item_index.get(item_id)
-            value = 0.0
-            if item_idx is not None:
-                value = float(profile @ self.cb.feature_matrix[item_idx])
-            scores[item_id] = value
-        return scores
+        scores = self.cb.score_candidates(user_id, candidates)
+        return {item_id: float(scores.get(item_id, 0.0)) for item_id in candidates}
 
     def recommend(self, request: RecommendationRequest) -> RecommendationResult:
+        return self._recommend(request, None)
+
+    def recommend_with_constraints(
+        self,
+        request: RecommendationRequest,
+        constraints: RecommendationConstraints | None,
+    ) -> RecommendationResult:
+        return self._recommend(request, constraints)
+
+    def _recommend(
+        self,
+        request: RecommendationRequest,
+        constraints: RecommendationConstraints | None,
+    ) -> RecommendationResult:
         self._check_mode(request)
         if request.mode is RecommendationMode.TRENDING:
             return self._popularity_fallback(request, "trending_fallback")
         if self.item_meta is None:
             return build_result(self.name, self.version, request, [])
 
-        seen = self.seen_items.get(request.user_id, frozenset()) if request.user_id is not None else frozenset()
-        candidates, rejection = cascade_candidates(
+        seen = (
+            self.seen_items.get(request.user_id, frozenset())
+            if request.user_id is not None
+            else frozenset()
+        )
+        candidates, _ = cascade_candidates(
             request,
-            constraints=self.constraints,
+            constraints=constraints,
             item_meta=self.item_meta,
             seen_items=seen,
             max_candidates=self.max_candidates,
-            utility=self.kb.wr_scores,
+            utility=self.kb.weighted_ratings,
         )
         if not candidates:
             return build_result(
@@ -201,7 +225,11 @@ class HybridRecommender(BaseRecommender):
                 reason="cascade:empty_after_constraints",
             )
 
-        n_train = self.n_train.get(request.user_id, 0) if request.user_id is not None else 0
+        n_train = (
+            self.n_train.get(request.user_id, 0)
+            if request.user_id is not None
+            else 0
+        )
         path = select_path(n_train, self.threshold)
 
         if path == "cold_kb":
@@ -213,20 +241,23 @@ class HybridRecommender(BaseRecommender):
             reason = "tier2:sparse_cb"
             fallback = False
         else:
-            arrays = self._candidate_scores(request.user_id, candidates)
-            if not arrays:
+            arrays = self.module_scores(request.user_id, candidates)
+            combined = combine(
+                arrays,
+                {"cf": self.beta[0], "seq": self.beta[1], "cb": self.beta[2]},
+            )
+            if combined is None:
                 scores = self._cold_kb_scores(candidates)
                 reason = "tier2:cold_kb"
                 fallback = True
             else:
-                beta = {"cf": self.beta[0], "seq": self.beta[1], "cb": self.beta[2]}
-                combined = combine(arrays, beta)
                 scores = {
-                    item_id: round(float(combined[idx]), 6)
-                    for idx, item_id in enumerate(candidates)
+                    item_id: round(float(combined[index]), 6)
+                    for index, item_id in enumerate(candidates)
                 }
                 reason = (
-                    f"tier3:beta={self.beta[0]:.3g}/{self.beta[1]:.3g}/{self.beta[2]:.3g}"
+                    f"tier3:beta={self.beta[0]:.3g}/"
+                    f"{self.beta[1]:.3g}/{self.beta[2]:.3g}"
                 )
                 fallback = False
 

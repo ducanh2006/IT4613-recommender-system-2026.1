@@ -174,6 +174,15 @@ class KnowledgeBasedRecommender(BaseRecommender):
             scores[item_id] = float(value)
         return scores
 
+    @property
+    def weighted_ratings(self) -> dict[Hashable, float]:
+        """Public read-only view of the train-split weighted ratings."""
+
+        return self.wr_scores
+
+    def score_candidates(self, user_id: Hashable, candidates) -> dict[Hashable, float]:
+        return self._utility_scores(user_id, candidates)
+
     def recommend(self, request: RecommendationRequest) -> RecommendationResult:
         self._check_mode(request)
         if request.mode is RecommendationMode.TRENDING:

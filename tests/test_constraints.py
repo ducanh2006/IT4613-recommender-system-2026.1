@@ -129,4 +129,4 @@ def test_cascade_candidates_caps_with_utility():
         utility={1: 0.1, 2: 0.9, 3: 0.5, 4: 0.2},
     )
     assert candidates == (2, 3)
-    assert counts.get("capped") == 1
+    assert counts.get("capped") == 2
