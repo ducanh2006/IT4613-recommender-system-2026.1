@@ -1,6 +1,7 @@
 # Database binary files (chỉ bỏ qua file .db nhị phân)
 database/*.db
 database/*.sqlite3
+database/*.bak-*
 
 # Dataset MovieLens-32m (~1GB, không commit) và artifact precompute (tái tạo được)
 ml-32m/
@@ -31,3 +32,12 @@ results/
 .pytest_cache/
 
 
+
+# Verification scratch
+.verify/
+
+# Local agent/editor state
+.dsh/
+.superpowers/
+.vscode/
+.DS_Store

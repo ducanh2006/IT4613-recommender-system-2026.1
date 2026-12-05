@@ -30,10 +30,10 @@ thiếu, và là thứ duy nhất trả lời được user mới hoặc ràng b
 | `backend/app/recommender/contracts/` | `Recommender` protocol, `RecommendationRequest` (có `top_k`, `exclude_item_ids`, `candidate_item_ids`), `RecommendationResult` (rank liên tục, sort giảm dần), `Dataset`, `IdMap`, `ItemFeatures`, `DatasetSplit` | Mọi module mới implement cùng protocol, nhờ đó benchmark/API dùng chung |
 | `backend/app/recommender/models/_base.py` | `BaseRecommender.fit`, `resolve_candidate_items` (tôn trọng `candidate_item_ids` + `exclude_item_ids`), `min_max_normalize`, `rank_scores`, `build_result`, `item_popularity_scores` (IMDB WR) | Tầng 1 chỉ cần truyền `candidate_item_ids`; Tầng 3 dùng `min_max_normalize` + `rank_scores` |
 | `evaluation/splits.py` | `build_split(dataset, protocol, min_user_ratings, ...)`, `temporal_split`, `leave_one_out_split` | LOO là split chính, temporal là kiểm tra robustness |
-| `evaluation/metrics.py` | `evaluate_ranking(model, test, train, k, relevance_threshold=4.0, candidate_item_ids=None, negative_samples=None)`; `ndcg_at_k`, `recall_at_k`, `mrr_at_k` | Chấm test; `evaluate_ranking` đo cả latency từng user |
+| `evaluation/metrics.py` | `evaluate_ranking(model, test, train, k, relevance_threshold=4.0, catalog_item_ids=None, negative_samples=None)`; `ndcg_at_k`, `recall_at_k`, `mrr_at_k` | Chấm test; `evaluate_ranking` đo cả latency từng user |
 | `evaluation/stats.py` | `bootstrap_ci`, `paired_bootstrap_delta`, `wilcoxon_p`, `holm_bonferroni` | So sánh hybrid vs từng module, hiệu chỉnh đa so sánh |
 | `backend/app/recommender/models/` | `content_based` (profile genre + cosine), `item_knn`, `user_knn`, `funk_svd`, `popularity`, `hybrid` (3 module tuyến tính, trọng số cứng) | `content_based` là baseline để so; `hybrid` cũ **không** thay cho hybrid 3 tầng |
-| `evaluation/runner.py` | `build_model(name, seed)`, `run_benchmark(...)`, `build_report(...)` | Đăng ký tên model mới vào `model_factories` |
+| `evaluation/runner.py` | `build_model(name, seed)`, `run_benchmark(...)`, `build_report(...)`, `compute_diversity_novelty` | Chỉ tái dùng `compute_diversity_novelty`; không sửa file này (xem 11) |
 | `.venv` | có `torch 2.6.0`, pandas, numpy, sklearn | Train LightGCN/SASRec bằng torch, không thêm framework |
 
 Phát hiện quan trọng (ảnh hưởng thiết kế):
@@ -50,7 +50,24 @@ Phát hiện quan trọng (ảnh hưởng thiết kế):
    của split là 5. Nên Tầng 2 **không thể** đo bằng dữ liệu gốc — phải mô phỏng
    (mục 9.2).
 5. `.gitignore` đang bỏ qua `docs/`; spec này cần được commit nên ngoại lệ
-   `docs/superpowers/` được thêm vào `.gitignore` (thay đổi 3 dòng, không ảnh hưởng gì khác).
+   `docs/superpowers/` đã được thêm vào `.gitignore` (đã kiểm bằng `git check-ignore`).
+
+Đã kiểm chứng thêm bằng ML-1M tải thật + chạy test suite (ghi lại vì các con số dưới
+đây thay cho ước lượng ban đầu):
+
+6. Test suite hiện có **46 passed**; `.venv` = Python 3.12, torch 2.6.0, scipy 1.13.1.
+7. Catalog của split LOO chỉ có **3413 item** (item có ≥ 5 rating trong train), không
+   phải 3706 (3706 = item được rate ít nhất một lần). Chỉ **3513/6040 user** có item
+   validation/test với rating ≥ 4; các user còn lại không đóng góp vào nDCG.
+8. Vì vậy, sau cascade trừ "đã xem", trung vị còn **3319** ứng viên/user và
+   **6034/6040 user vượt 2000** — con số này quyết định mục 9.1.
+9. `ml-1m.zip` = 5.6 MB. Genome **không tải lẻ từng file được** (URL từng file trả
+   404); chỉ có `ml-25m.zip` = 261.9 MB, bên trong `genome-scores.csv` = 435 MB.
+10. `profanity` **không** có trong 1.128 tag genome; `violence`/`sex`/`nudity`/
+    `drugs`/`gore`/`murder` có mặt (quy tắc "tag vắng mặt thì bỏ" ở 7.4 đã xử lý).
+11. `evaluate_ranking` trả precision/recall/ndcg/map/hit/mrr + latency; novelty và
+    diversity **không** nằm trong `EvaluationResult`, phải gọi
+    `runner.compute_diversity_novelty`.
 
 ## 3. Mục tiêu / Ngoài phạm vi / Phản mục tiêu
 
@@ -80,7 +97,10 @@ Phát hiện quan trọng (ảnh hưởng thiết kế):
   module model dùng; `backend/app/main.py` không được chậm đi.
 - ML-1M + 2 file genome của ml-25m tải về `data/` (đã gitignore). Không commit dữ liệu.
 - Mọi bước ngẫu nhiên có `seed=42`; kết quả phải tái lập trong sai số ±0.002 nDCG.
-- Thời gian: toàn bộ train + tune + eval trên CPU ≤ 60 phút cho một lần chạy đầy đủ.
+- Thời gian: toàn bộ train + tune + eval trên CPU ≤ 120 phút cho một lần chạy đầy đủ
+  (nâng từ 60 phút vì cold-start cần refit LightGCN — xem 9.2).
+- `evaluation/runner.py` **không bị sửa** (đường ml-100k và 46 test đang xanh); code
+  báo cáo cho ML-1M nằm ở `evaluation/hybrid_report.py` + `scripts/run_hybrid_eval.py`.
 - Số liệu trong báo cáo chỉ được sinh từ script, không copy tay.
 
 ## 5. Các phương án đã cân nhắc
@@ -155,8 +175,9 @@ ml-25m, map theo `movieId`; không gọi TMDB.
 
 ### 7.2 Genome từ ml-25m và độ phủ
 
-- Chỉ tải 2 file `genome-tags.csv` (1.128 dòng: `tagId,tag`) và
-  `genome-scores.csv` (`movieId,tagId,relevance` ∈ [0,1]) vào `data/ml-25m/`.
+- Chỉ tải `ml-25m.zip` (261.9 MB) rồi **giải nén đúng 2 file** vào `data/ml-25m/`:
+  `genome-tags.csv` (1.128 dòng: `tagId,tag`) và `genome-scores.csv`
+  (`movieId,tagId,relevance` ∈ [0,1]). Không có URL tải lẻ từng file (404).
 - Lọc `genome-scores` theo `movieId ∈ ML-1M.item_id`; **đo độ phủ** và ghi
   `data/processed/ml-1m/genome_coverage.json` gồm: số item ML-1M, số item có genome,
   tỉ lệ phủ, số rating bị ảnh hưởng, 20 item thiếu genome phổ biến nhất.
@@ -185,13 +206,18 @@ Yêu cầu của người dùng: "TF-IDF / Embedding + Cosine". Cài đặt:
 
 ### 7.4 Metadata phụ cho Knowledge-Based
 
-Lưu trong `movies.csv`: `item_id,title,year,genres,maturity,avg_rating,vote_count`.
-- `avg_rating`, `vote_count`: tính **chỉ trên train** của split, không dùng toàn bộ
-  ratings (tránh rò rỉ test vào KB utility).
+Lưu trong `movies.csv`: `item_id,title,year,genres,maturity`. Đây là metadata **tĩnh**
+của phim: không phụ thuộc split, `prepare_ml1m.py` sinh ra một lần.
+
+- `avg_rating`, `vote_count`: **không** nằm trong `movies.csv` và **không** tính lúc
+  prepare. Chúng được tính trong `fit()` từ đúng `Dataset` train bằng
+  `item_popularity_scores` (đã có sẵn), rồi dùng cho `min_vote_count` và WR̂ của KB.
+  Lý do: prepare chạy trước khi có split; tính từ toàn bộ 1M rating sẽ để rating test
+  rò rỉ vào bộ lọc/utility chấm trên test (phạm phản mục tiêu ở mục 3).
 - `maturity ∈ [0,1]`: proxy "độ người lớn" từ genome, vì ML-1M không có
   certification. Định nghĩa: trung bình relevance của các tag thuộc nhóm
   `MATURE_TAGS = {violence, sex, nudity, drugs, gore, murder, rape, alcohol,
-  profanity, blood}` (so khớp không phân biệt hoa thường, đã thấy trong 1.128 tag;
+  blood}` (so khớp không phân biệt hoa thường, đã thấy trong 1.128 tag;
   nếu tag vắng mặt thì bỏ khỏi trung bình), sau đó Min-Max toàn catalog.
   Item không có genome → `maturity = NaN` và bị loại **chỉ khi** user đặt
   `max_maturity`. Đây là proxy, phải ghi rõ trong báo cáo; TMDB certification là
@@ -299,9 +325,15 @@ Với mỗi `request`:
 
 1. Tập cơ sở = `request.candidate_item_ids` nếu có, ngược lại toàn catalog đã biết.
 2. `apply_constraints(...)` → ứng viên hợp lệ + `rejection_counts`.
-3. Nếu số ứng viên > `max_candidates = 2000`: pre-rank bằng utility KB (rẻ) và giữ
-   2000 item đầu. Lý do: chặn chi phí tầng 3, và 2000 phủ > 99% item mà một user
-   thực tế có thể được gợi ý. Cấu hình được, ghi vào artifact config.
+3. Giới hạn ứng viên: `max_candidates: int | None` mặc định **`None` (tắt) cho benchmark**, và
+   `2000` cho serving. Lý do: trên split LOO thật, sau khi trừ đã xem còn trung vị
+   3319 ứng viên và 6034/6040 user vượt 2000; nếu bật cap với pre-rank utility KB
+   thì chỉ **89.8%** item test relevant còn sống sót trong top-2000, tức trần
+   Hit@10 bị hạ ~10 điểm **trước khi** model nào chạy, và β=(1,0,0) sẽ không tái lập
+   được baseline LightGCN. Vì vậy: benchmark và tune chạy trên pool đầy đủ
+   (`catalog_train − seen`), mọi module so sánh trên **cùng một pool**; cap 2000 chỉ
+   là tính năng latency của serving, và báo cáo có thêm **một dòng "capped 2000"**
+   để định lượng cái giá của cap. Cấu hình ghi vào artifact config.
 4. Nếu ứng viên rỗng sau lọc: trả rỗng, `reason="cascade:empty_after_constraints"`,
    **không** tự nới ràng buộc của user.
 
@@ -324,12 +356,30 @@ tận dụng được nó; KB không có phần cá nhân hoá nào. Lý do user
 không dùng CB: profile rỗng ⇒ cosine vô nghĩa.
 
 **Phát hiện đã nêu ở mục 2.4:** ML-1M không có user 0–4 tương tác. Vì vậy đánh giá
-Tầng 2 phải **mô phỏng**: chọn ngẫu nhiên 3 cohort độc lập (seed 42), mỗi cohort
-gồm 300 user; với mỗi user, cắt lịch sử train còn đúng `k ∈ {0,1,3,4}` tương tác
-gần nhất; giữ nguyên item test; đo nDCG@10/Hit@10 của từng root (KB, CB,
-popularity, và cả LightGCN/SASRec để chứng minh chúng hỏng khi cold). Kết quả
-báo cáo theo cohort và theo k. Router accuracy = tỉ lệ user được xếp đúng nhánh
-nếu suy ra nhánh từ dữ liệu mô phỏng.
+Tầng 2 phải **mô phỏng**. Giao thức (đã sửa sau review, vì "cắt lịch sử" không
+làm LightGCN/SASRec mất trí nhớ — chúng đã học embedding từ train):
+
+- 1 cohort, 300 user lấy ngẫu nhiên có seed 42 từ user có `n_train ≥ 5`; mỗi user
+  giữ item test gốc.
+- Với mỗi `k ∈ {0, 1, 3, 4}`, mỗi module được đưa về trạng thái "chỉ biết k tương tác"
+  theo đúng bản chất của nó:
+  - **SASRec**: cắt chuỗi đầu vào còn k item cuối rồi forward lại (đúng, không rò rỉ,
+    không cần train lại).
+  - **Content-Based / Knowledge-Based / popularity**: dựng lại profile/thống kê từ
+    đúng k item đó (đều là thống kê suy ra từ lịch sử, không có tham số học).
+  - **LightGCN**: phải **refit** cho từng k (k=0: loại 300 user khỏi đồ thị; k=1/3/4:
+    đồ thị chỉ có k cạnh cho các user đó), `epochs_cold = 15`. Đây là 4 lần train
+    thêm ≈ 20 phút, lý do ngân sách ở mục 4 nâng lên 120 phút. Không dùng masking
+    (masking đo "user chưa từng thấy", không đo "user có 3 tương tác").
+- `train` truyền vào `evaluate_ranking` là **Dataset train đã cắt** (không phải train
+  gốc), để `exclude_item_ids` và catalog cùng khớp; nếu truyền train gốc thì các item
+  bị cắt vẫn bị loại khỏi ứng viên và không gian chấm bị sai.
+- Đo nDCG@10/Hit@10 theo từng k cho cả 5 nhánh (KB, CB, popularity, LightGCN, SASRec)
+  + hybrid 3 tầng; kỳ vọng: với k ≤ 4, nhánh `cold_kb`/`sparse_cb` ≥ nhánh `full`
+  của chính hybrid.
+- Router accuracy = tỉ lệ user được `select_path` xếp đúng nhánh khi `n_train` được
+  đếm lại trên train đã cắt. Không có nhãn "đúng" tuyệt đối, nên báo cáo kèm
+  "nhánh nào cho nDCG@10 cao nhất cho user này" để so.
 
 ### 9.3 Tầng 3 — Weighted (L3 + L6 + L4)
 
@@ -354,10 +404,12 @@ s(u,i) = β1·ŝ_cf(u,i) + β2·ŝ_seq(u,i) + β3·ŝ_cb(u,i)
   một module, dùng làm ablation).
 - Dữ liệu: **validation** của split LOO (`t[-2]`), relevance ≥ 4, top-10.
 - Cách chạy cho nhanh: `scripts/tune_beta.py` fit 3 module trên train, rồi tính
-  một lần ba ma trận điểm cho mọi user validation × toàn catalog ứng viên
-  (6040×3706 float32 ≈ 90 MB), chuẩn hoá per-user, lưu cache
-  `backend/artifacts/hybrid/val_scores.npz`. Grid search sau đó chỉ là cộng vector
-  + `argpartition` trong numpy, không gọi lại model 66 lần.
+  một lần ba ma trận điểm cho các user validation × catalog ứng viên của **đúng
+  pipeline eval** (không cap): 3513 user × 3413 item × float32 ≈ 48 MB mỗi module,
+  ~144 MB cả ba; chuẩn hoá per-user, lưu cache `backend/artifacts/hybrid/val_scores.npz`.
+  Grid search sau đó chỉ là cộng vector + `argpartition` trong numpy, không gọi lại
+  model 66 lần. Dòng "capped 2000" ở 12.2 được tính riêng từ cùng cache bằng cách
+  cắt top-2000 theo pre-rank KB, không tune lại β.
 - Tie-break: nDCG@10 giảm dần → β1 lớn hơn → β2 lớn hơn → β3 lớn hơn
   (ưu tiên tín hiệu học được, ổn định giữa các lần chạy).
 - Lưu `backend/artifacts/hybrid/beta.json`:
@@ -403,7 +455,7 @@ backend/app/recommender/models/knowledge_based.py
     class KnowledgeBasedRecommender(BaseRecommender):
         name = "knowledge_based"; version = "1.0.0"
         def __init__(self, weights: tuple[float, float, float] = (0.5, 0.3, 0.2)) -> None
-        def recommend_with_constraints(self, request) -> RecommendationResult
+        def recommend_with_constraints(self, request, constraints=None) -> RecommendationResult
 
 backend/app/recommender/hybrid/cascade.py
     def cascade_candidates(request, *, constraints, item_meta, seen_items,
@@ -417,7 +469,7 @@ backend/app/recommender/hybrid/three_tier.py
     class HybridRecommender(BaseRecommender):
         name = "hybrid_3tier"; version = "1.0.0"
         def __init__(self, beta: tuple[float,float,float] | None = None,
-                     threshold: int = 5, max_candidates: int = 2000,
+                     threshold: int = 5, max_candidates: int | None = 2000,
                      seed: int = 42, artifacts_dir: Path | None = None) -> None
 ```
 
@@ -427,15 +479,26 @@ không bị ảnh hưởng. Hệ quả: `evaluate_ranking` (vốn dựng `Recomm
 thuần) chấm hybrid với ràng buộc rỗng — đúng ý đồ, vì benchmark chấm chất lượng
 gợi ý chứ không chấm bộ lọc; bộ lọc được test riêng và đo riêng ở 12.4.
 
-Đăng ký benchmark (`evaluation/runner.py::model_factories`): thêm
-`"lightgcn"`, `"sasrec"`, `"knowledge_based"`, `"hybrid_3tier"` (factory đọc
-artifact, không train lại).
+Registry benchmark: **không sửa** `evaluation/runner.py`. `scripts/run_hybrid_eval.py`
+giữ registry riêng (`{"lightgcn": …, "sasrec": …, "knowledge_based": …, "hybrid_3tier": …,
+"popularity": …, "item_knn": …, "content_based": …}`) với factory đọc artifact,
+không train lại, và tái dùng `evaluation.splits`, `evaluation.metrics`,
+`evaluation.stats`, `runner.compute_diversity_novelty`. Phần dựng báo cáo nằm ở
+`evaluation/hybrid_report.py`. Lý do: `run_benchmark` hard-code `MovieLensLoader`
+(u.data/u.item), `main()` từ chối mọi thứ ngoài ml-100k, `dataset_hash` trả rỗng
+với thư mục ML-1M, `make_comparisons` chỉ so với `popularity`, `build_report`
+không có mục β-grid/ablation/cohort — sửa hết những thứ đó sẽ đụng 46 test đang xanh
+và đường demo ml-100k.
 
 ## 12. Đánh giá và thực nghiệm
 
 ### 12.1 Split và thước đo
 - Chính: `build_split(dataset, protocol="leave_one_out", min_user_ratings=5,
-  min_item_ratings=5, seed=42)`. Validation = `t[-2]`, test = `t[-1]`.
+  min_item_ratings=5, seed=42, cold_user_ratio=0.0)`. Validation = `t[-2]`,
+  test = `t[-1]`. `cold_user_ratio=0.0` phải ghi tường minh: mặc định của
+  `run_benchmark` là 0.1, và vì `_filter_splits` chỉ giữ test cho user có ≥ 5
+  train rating, 0.1 sẽ lặng lẽ bỏ ~604 user khỏi tập test headline và tạo ra một
+  bảng "cold_start" bằng user thật — trái với thiết kế mô phỏng ở 9.2.
 - Phụ (robustness): `protocol="temporal"` mặc định 80/10/10.
 - `evaluate_ranking(model, test=split.test, train=split.train, k=10,
   relevance_threshold=4.0, negative_samples=None)` → full ranking trên toàn catalog.
@@ -445,11 +508,15 @@ artifact, không train lại).
 ### 12.2 Bảng bắt buộc trong báo cáo
 1. Từng module riêng: `popularity`, `item_knn` (baseline cũ), `content_based`,
    `knowledge_based`, `lightgcn`, `sasrec`.
-2. Hybrid 3 tầng với β tối ưu; hybrid với β đều (1/3,1/3,1/3) để thấy lợi ích của tune.
+2. Hybrid 3 tầng với β tối ưu; hybrid với β đều (1/3,1/3,1/3) để thấy lợi ích của tune;
+   và **một dòng "capped 2000"** dùng đúng β tối ưu, để định lượng cái giá của cap
+   (không tune lại, không dùng làm kết quả chính).
 3. Ablation: β bỏ từng module (β1=0 / β2=0 / β3=0) trên **test** — chỉ đọc, không chọn.
 4. `paired_bootstrap_delta` (1000 mẫu) hybrid vs module mạnh nhất, kèm
    `holm_bonferroni` cho nhóm so sánh.
 5. Heatmap/số liệu lưới β trên validation.
+6. Novelty/diversity: gọi `runner.compute_diversity_novelty(samples, train)` trên
+   `EvaluationResult.samples` của từng model — không có sẵn trong `EvaluationResult`.
 
 ### 12.3 Chia cohort
 - Toàn bộ user test.
@@ -504,7 +571,8 @@ thay engine đó. Seam:
 |---|---|---|
 | Độ phủ genome của ML-1M thấp (có thể ~60–80%) | CB/KB yếu hơn kỳ vọng | Đo trước, báo cáo tỉ lệ; item thiếu genome vẫn có genre; so sánh `tfidf` vs `lsa` |
 | `maturity` là proxy từ tag, không phải certification | Ràng buộc tuổi chỉ minh hoạ | Ghi rõ trong báo cáo; test khẳng định item không có genome bị loại khi đặt `max_maturity` |
-| Cold-start phải mô phỏng | Số liệu Tầng 2 không phải cold thật | Nêu giới hạn; 3 cohort × 300 user; báo cáo CI |
+| Cold-start phải mô phỏng | Số liệu Tầng 2 không phải cold thật | Nêu giới hạn; 1 cohort × 300 user; báo cáo CI |
+| Cap 2000 ứng viên làm trần Hit@10 hạ ~10 pp | β=(1,0,0) không tái lập được LightGCN, so sánh lệch | Benchmark/tune không cap; cap chỉ ở serving; báo cáo thêm dòng "capped 2000" |
 | Train LightGCN/SASRec trên CPU | Chậm | dim 64, ≤30 epoch, early-stop; đo một lần, cache artifact |
 | β tối ưu trên validation có thể không suy rộng | Test thấp hơn kỳ vọng | Báo cáo cả β đều và phân bố nDCG quanh β*; không tune lại trên test |
 | Hai stack recommender dễ lẫn | Sửa nhầm engine demo | Mục 6 + 14 chốt ranh giới; test import không kéo torch vào `main.py` |
@@ -524,6 +592,20 @@ thay engine đó. Seam:
 3. Ràng buộc đi qua kênh riêng của hybrid, không sửa `RecommendationRequest`.
 4. `maturity` proxy từ genome thay cho certification TMDB.
 5. Grid search 66 bộ, dùng ma trận điểm cache; tie-break ưu tiên β1.
-6. Giới hạn 2000 ứng viên sau cascade.
+6. Cap 2000 ứng viên: chỉ bật ở serving, tắt ở benchmark/tune (mục 9.1, 17.9).
 7. Không bật engine mới trong API ở v1.
 8. Ngoại lệ `.gitignore` cho `docs/superpowers/` để spec/plan được commit.
+
+Bổ sung sau review kỹ thuật (các câu hỏi reviewer nêu, mình tự quyết):
+
+9. Cap 2000 **chỉ** dùng cho serving; benchmark và tune chạy pool đầy đủ, có thêm
+   một dòng "capped 2000" để định lượng (lý do + số đo ở 9.1).
+10. Cold-start: SASRec cắt chuỗi tại inference, CB/KB/popularity dựng lại thống kê,
+    LightGCN refit 4 lần với `epochs_cold=15`; ngân sách nâng lên 120 phút; `train`
+    truyền vào `evaluate_ranking` là train đã cắt.
+11. `avg_rating`/`vote_count` tính lúc `fit` từ train; `movies.csv` chỉ giữ metadata
+    tĩnh (year, genres, maturity).
+12. Không sửa `evaluation/runner.py`; báo cáo ML-1M sống ở
+    `evaluation/hybrid_report.py` + `scripts/run_hybrid_eval.py`.
+13. `cold_user_ratio=0.0` ghi tường minh khi build split (mặc định 0.1 của
+    `run_benchmark` sẽ âm thầm bỏ 604 user).

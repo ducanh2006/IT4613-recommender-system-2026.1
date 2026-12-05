@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "tests_allow": ["tests/**"],
+  "docs_allow": ["CHANGELOG.md", "docs/**"],
+  "phases": {
+    "0": {
+      "code": [
+        "evaluation/runner.py",
+        "backend/app/recommender/experiment.py",
+        "tests/test_import_isolation.py",
+        "tests/test_experiment.py",
+        "tests/fixtures/split_golden.json",
+        "scripts/verify_phase.py",
+        "scripts/check_private_access.py",
+        "tests/test_private_access.py",
+        "tests/test_verify_phase.py",
+        ".gitignore"
+      ],
+      "data_run": null,
+      "data_check": null
+    },
+    "1": {
+      "code": [
+        "scripts/prepare_ml1m.py",
+        "backend/app/recommender/loaders/ml1m.py",
+        "backend/app/recommender/features/tag_genome.py",
+        "backend/app/recommender/contracts/data.py",
+        "backend/app/recommender/hashing.py",
+        "scripts/check_data_phase1.py",
+        "tests/test_hashing.py",
+        "tests/test_ml1m_loader.py",
+        "tests/test_tag_genome.py",
+        "tests/test_prepare_ml1m.py",
+        "tests/test_contracts.py"
+      ],
+      "data_run": ["python", "scripts/prepare_ml1m.py"],
+      "data_check": ["python", "scripts/check_data_phase1.py"]
+    },
+    "2": {
+      "code": [
+        "backend/app/recommender/models/_base.py",
+        "backend/app/recommender/models/lightgcn.py",
+        "backend/app/recommender/models/sasrec.py",
+        "backend/app/recommender/models/content_based.py",
+        "backend/app/recommender/models/knowledge_based.py",
+        "backend/app/recommender/models/artifacts.py",
+        "backend/app/recommender/hybrid/cascade.py",
+        "backend/app/recommender/hybrid/three_tier.py",
+        "backend/app/recommender/hybrid/weighted.py",
+        "scripts/check_data_phase2.py",
+        "tests/test_constraints.py",
+        "tests/test_hybrid_tiers.py",
+        "tests/test_lightgcn.py",
+        "tests/test_sasrec.py",
+        "tests/test_knowledge_based.py",
+        "tests/test_artifacts.py",
+        "tests/test_weighted.py"
+      ],
+      "data_run": null,
+      "data_check": ["python", "scripts/check_data_phase2.py"]
+    },
+    "3": {
+      "code": [
+        "scripts/tune_beta.py",
+        "scripts/check_data_phase3.py",
+        "tests/test_tune_beta.py"
+      ],
+      "data_run": [
+        "python",
+        "scripts/tune_beta.py",
+        "--artifacts-dir",
+        "{artifacts_dir}",
+        "--out",
+        "{results_dir}/tuning"
+      ],
+      "data_check": ["python", "scripts/check_data_phase3.py"]
+    },
+    "4": {
+      "code": [
+        "scripts/coldstart.py",
+        "scripts/check_data_phase4.py",
+        "tests/test_coldstart.py"
+      ],
+      "data_run": [
+        "python",
+        "scripts/coldstart.py",
+        "--artifacts-dir",
+        "{artifacts_dir}",
+        "--out",
+        "{results_dir}/hybrid/coldstart_cohorts.csv"
+      ],
+      "data_check": ["python", "scripts/check_data_phase4.py"]
+    },
+    "5": {
+      "code": [
+        "evaluation/hybrid_report.py",
+        "scripts/run_hybrid_eval.py",
+        "scripts/check_data_phase5.py",
+        "tests/test_hybrid_report.py",
+        "tests/test_hybrid_eval.py"
+      ],
+      "data_run": [
+        "python",
+        "scripts/run_hybrid_eval.py",
+        "--artifacts-dir",
+        "{artifacts_dir}",
+        "--out",
+        "{results_dir}/hybrid"
+      ],
+      "data_check": ["python", "scripts/check_data_phase5.py"]
+    },
+    "6": {
+      "code": [
+        "backend/app/recommender/hybrid_service.py",
+        "scripts/verify_data.py",
+        "scripts/check_data_phase6.py",
+        "scripts/run_all.sh",
+        "README.md",
+        "tests/test_hybrid_service.py",
+        "tests/test_verify_data.py"
+      ],
+      "data_run": null,
+      "data_check": ["python", "scripts/check_data_phase6.py"]
+    },
+    "7": {
+      "code": [],
+      "data_run": null,
+      "data_check": null
+    }
+  }
+}

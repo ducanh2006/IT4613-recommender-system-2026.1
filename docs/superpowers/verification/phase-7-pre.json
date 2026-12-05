@@ -1,0 +1,54 @@
+{
+  "head_sha": "4cade0896a7993d06ef93b20a7432bff3c5de8d5",
+  "config_git_commit": "4cade0896a7993d06ef93b20a7432bff3c5de8d5",
+  "run_id": "20261204T125950687687-31ac4c98",
+  "genome_coverage": 0.9476524554776039,
+  "data_gate": "PASS",
+  "known_gap": null,
+  "checks": [
+    {
+      "id": "processed_schema",
+      "status": "PASS",
+      "exit_code": 0
+    },
+    {
+      "id": "artifacts",
+      "status": "PASS",
+      "exit_code": 0
+    },
+    {
+      "id": "beta_grid",
+      "status": "PASS",
+      "exit_code": 0
+    },
+    {
+      "id": "coldstart",
+      "status": "PASS",
+      "exit_code": 0
+    },
+    {
+      "id": "metrics_report",
+      "status": "PASS",
+      "exit_code": 0
+    },
+    {
+      "id": "service_smoke",
+      "status": "PASS",
+      "exit_code": 0
+    },
+    {
+      "id": "commit_binding",
+      "status": "PASS"
+    },
+    {
+      "id": "run_manifest",
+      "status": "PASS",
+      "detail": "run_id='20261204T125950687687-31ac4c98'"
+    },
+    {
+      "id": "scope_binding",
+      "status": "PASS"
+    }
+  ],
+  "checks_hash": "3bb4410999a20db3021c4fa4f7795491098df2776cec087aeffde9d75a3066d3"
+}
