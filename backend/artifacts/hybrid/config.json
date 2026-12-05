@@ -1,0 +1,48 @@
+{
+  "processed_data_hash": "41da960041c74f534a7cb6956326abecfae526cec3f3d1ee73a93330a306ba51",
+  "train_split_hash": "075bada014737afc8f8187a78cc346d4d2b940d0d9547353a716136ec40605b3",
+  "idmap_hashes": {
+    "lightgcn": "bc15d9501064ff076420d1d151e5ee4eba8e18428fbfb89bec4fd834e5f66dd0",
+    "sasrec": "1e602a84b1b6de459f0fe0c849292eb6880aa3632c982f5ed13836871e383cc7"
+  },
+  "scopes_hash": "0865cbb0caa8be9dd8e962a3d829695ac3a35371ec801ac392de19729b94ee6c",
+  "run_id": "20261204T125950687687-31ac4c98",
+  "git_commit": "4cade0896a7993d06ef93b20a7432bff3c5de8d5",
+  "package_versions": {
+    "python": "3.12.13",
+    "platform": "macOS-27.2-arm64-arm-64bit",
+    "numpy": "1.26.4",
+    "pandas": "2.2.3",
+    "scipy": "1.13.1",
+    "sklearn": "1.5.2",
+    "torch": "2.6.0"
+  },
+  "seed": 42,
+  "split": {
+    "protocol": "leave_one_out",
+    "min_user_ratings": 5,
+    "min_item_ratings": 5,
+    "seed": 42,
+    "cold_user_ratio": 0.0
+  },
+  "hyperparameters": {
+    "lightgcn": {
+      "dim": 64,
+      "layers": 3,
+      "epochs": 30
+    },
+    "sasrec": {
+      "maxlen": 50,
+      "hidden": 64,
+      "blocks": 2,
+      "epochs": 30
+    },
+    "beta": [
+      0.1,
+      0.8,
+      0.1
+    ],
+    "min_tuned_users": 100
+  },
+  "evaluated": false
+}

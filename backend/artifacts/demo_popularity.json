@@ -1,0 +1,122 @@
+{
+  "14": {
+    "ml_id": 1721,
+    "vote_count": 45767,
+    "mean_rating": 3.402,
+    "weighted_rating": 3.4034
+  },
+  "13": {
+    "ml_id": 2571,
+    "vote_count": 93808,
+    "mean_rating": 4.156,
+    "weighted_rating": 4.1532
+  },
+  "5": {
+    "ml_id": 5618,
+    "vote_count": 33333,
+    "mean_rating": 4.213,
+    "weighted_rating": 4.2032
+  },
+  "7": {
+    "ml_id": 58559,
+    "vote_count": 59334,
+    "mean_rating": 4.173,
+    "weighted_rating": 4.1681
+  },
+  "2": {
+    "ml_id": 79132,
+    "vote_count": 57931,
+    "mean_rating": 4.157,
+    "weighted_rating": 4.1519
+  },
+  "3": {
+    "ml_id": 109487,
+    "vote_count": 37157,
+    "mean_rating": 4.133,
+    "weighted_rating": 4.1256
+  },
+  "18": {
+    "ml_id": 122904,
+    "vote_count": 23147,
+    "mean_rating": 3.85,
+    "weighted_rating": 3.8437
+  },
+  "1": {
+    "ml_id": 122914,
+    "vote_count": 11811,
+    "mean_rating": 3.871,
+    "weighted_rating": 3.8571
+  },
+  "6": {
+    "ml_id": 163134,
+    "vote_count": 3764,
+    "mean_rating": 4.144,
+    "weighted_rating": 4.0729
+  },
+  "17": {
+    "ml_id": 177765,
+    "vote_count": 9638,
+    "mean_rating": 4.019,
+    "weighted_rating": 3.995
+  },
+  "15": {
+    "ml_id": 185029,
+    "vote_count": 6304,
+    "mean_rating": 3.697,
+    "weighted_rating": 3.6856
+  },
+  "10": {
+    "ml_id": 201588,
+    "vote_count": 2802,
+    "mean_rating": 3.589,
+    "weighted_rating": 3.5817
+  },
+  "16": {
+    "ml_id": 202439,
+    "vote_count": 11670,
+    "mean_rating": 4.312,
+    "weighted_rating": 4.2805
+  },
+  "12": {
+    "ml_id": 231413,
+    "vote_count": 195,
+    "mean_rating": 3.81,
+    "weighted_rating": 3.6161
+  },
+  "8": {
+    "ml_id": 254726,
+    "vote_count": 5332,
+    "mean_rating": 3.96,
+    "weighted_rating": 3.9237
+  },
+  "4": {
+    "ml_id": 263007,
+    "vote_count": 3971,
+    "mean_rating": 3.779,
+    "weighted_rating": 3.7524
+  },
+  "11": {
+    "ml_id": 272525,
+    "vote_count": 1393,
+    "mean_rating": 3.216,
+    "weighted_rating": 3.302
+  },
+  "20": {
+    "ml_id": 280218,
+    "vote_count": 1059,
+    "mean_rating": 3.448,
+    "weighted_rating": 3.4774
+  },
+  "19": {
+    "ml_id": 283873,
+    "vote_count": 861,
+    "mean_rating": 3.717,
+    "weighted_rating": 3.6519
+  },
+  "9": {
+    "ml_id": 287699,
+    "vote_count": 1152,
+    "mean_rating": 4.083,
+    "weighted_rating": 3.9187
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "beta_cf": 0.1,
+  "beta_seq": 0.8,
+  "beta_cb": 0.1,
+  "val_ndcg@10": 0.19177770818439355,
+  "split": "leave_one_out",
+  "k": 10,
+  "relevance_threshold": 4.0,
+  "seed": 42,
+  "run_id": "20261204T125950687687-31ac4c98",
+  "train_split_hash": "075bada014737afc8f8187a78cc346d4d2b940d0d9547353a716136ec40605b3",
+  "n_users_tuned": 3545,
+  "created": "2026-12-04T13:01:40.145743+00:00"
+}
