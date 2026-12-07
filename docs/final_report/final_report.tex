@@ -1,0 +1,289 @@
+% Compile with XeLaTeX or LuaLaTeX (Vietnamese needs a Unicode-capable font).
+% On Windows "Times New Roman" is available; swap for any Vietnamese-capable font.
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\usepackage[vietnamese]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{amsmath}
+\usepackage{array}
+
+\title{Báo cáo triển khai cải tiến CineVerse}
+\author{Nhóm IT4613}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Tóm tắt}
+
+Đợt triển khai này nhằm biến kiến trúc hybrid 4 module / 3 tầng từ \textbf{trộn điểm tuyến tính} ($\beta$) thành kiến trúc \textbf{hai giai đoạn có reranker học được} (retrieval $\rightarrow$ learning-to-rank), theo kế hoạch P0.
+
+Kết quả: \textbf{hạ tầng reranker đã hoàn chỉnh và chạy được end-to-end, nhưng không đạt chỉ tiêu chất lượng}. Trên tập test, \texttt{hybrid\_3tier\_rerank} đạt nDCG@10 = \textbf{0.1091}, thấp hơn \texttt{hybrid\_3tier} hiện có (\textbf{0.1163}) một cách có ý nghĩa thống kê ($\Delta = -0.0072$, CI 95\% $[-0.0117, -0.0030]$, p Holm $= 0.0329$). Đây là kết quả âm tính trung thực, không phải lỗi cài đặt: reranker cũng kém hơn blend ngay trên tập dev dùng để early-stop (0.1891 so với 0.2003), và mọi cấu hình thay thế đã thử đều không vượt được blend.
+
+Ngoài ra, đánh giá theo segment (P1b) đã được triển khai và cho thấy reranker thoái hóa chủ yếu ở người dùng có lịch sử dài (21+ rating) và ở các nhóm thể loại Drama / Romance.
+
+\section{Môi trường và tái lập}
+
+\begin{longtable}{p{0.28\linewidth}p{0.64\linewidth}}
+\toprule
+Hạng mục & Trạng thái \\
+\midrule
+Python & 3.12.7 (Windows, không có \texttt{.venv} sẵn) \\
+Môi trường & Tạo \texttt{.venv} với \texttt{--system-site-packages}, pin \texttt{starlette==0.36.3} để khớp \texttt{fastapi==0.109.2} \\
+Nguyên nhân & Môi trường toàn cục có \texttt{starlette 1.10.0} (không tương thích FastAPI 0.109: \texttt{APIRouter(on\_startup=...)} đã bị bỏ) \\
+Dữ liệu & \texttt{data/processed/ml-1m} có sẵn; không cần raw ML-1M \\
+Artifacts & \texttt{backend/artifacts/hybrid/} có \texttt{lightgcn.pt}, \texttt{sasrec.pt}, idmaps, \texttt{beta.json}, \texttt{config.json}, \texttt{content\_features.npz} \\
+LightGBM & 4.6.0 (đã có trong môi trường; thêm vào \texttt{backend/requirements.txt}) \\
+\bottomrule
+\end{longtable}
+
+Một lỗi tương thích Windows có sẵn đã được sửa: \texttt{scripts/check\_private\_access.py} so khớp chuỗi POSIX \texttt{/recommender/models/} nên không bao giờ khớp đường dẫn Windows. Đổi sang \texttt{path.as\_posix()}.
+
+Bộ test: \textbf{173 passed} trước thay đổi, \textbf{182 passed} sau (thêm 9 test mới cho reranker feature).
+
+\section{Đã triển khai}
+
+\subsection{P0 --- Reranker học được}
+
+\begin{longtable}{p{0.42\linewidth}p{0.5\linewidth}}
+\toprule
+File & Vai trò \\
+\midrule
+\texttt{hybrid/rerank\_features.py} & Trích đặc trưng dùng chung cho train và serving; khai báo \texttt{FEATURE\_GROUPS} để ablation theo nhóm \\
+\texttt{scripts/build\_rerank\_dataset.py} & Sinh dataset từ validation: stage-1 top-N, nhãn từ validation, gate candidate recall, chia val-train/val-dev 70/30 \\
+\texttt{scripts/train\_reranker.py} & Huấn luyện LightGBM \texttt{lambdarank}, early stopping trên val-dev \\
+\texttt{hybrid/three\_tier.py} & Stage 2 tùy chọn: \texttt{reranker\_path}, \texttt{rerank\_top\_n}, \texttt{rerank\_drop\_groups}; thiếu artifact thì fallback weighted như cũ \\
+\texttt{scripts/run\_hybrid\_eval.py} & Thêm 6 dòng đánh giá reranker + ablation, lưu per-user metrics, CI cho rerank \\
+\texttt{evaluation/hybrid\_report.py} & Cập nhật \texttt{METRICS\_ROWS}, hiển thị significance bổ sung \\
+\texttt{tests/test\_rerank\_features.py} & 9 test cho feature builder, drop groups, genre profiles, fallback \\
+\bottomrule
+\end{longtable}
+
+Đặc trưng (23 chiều): điểm 4 module (\texttt{cf}, \texttt{seq}, \texttt{cb}, \texttt{kb}) dạng raw/normalized/rank, \texttt{blend}, cờ \texttt{has\_*}, metadata phim (genre match, năm, popularity, avg rating, vote count), và thông tin user (\texttt{n\_train}, cold flag).
+
+\textbf{Candidate recall gate:}
+
+\begin{center}
+\begin{tabular}{rr}
+\toprule
+Top-N & Recall ứng viên \\
+\midrule
+200 & 0.7856 \\
+500 & 0.8970 \\
+\textbf{600} & \textbf{0.9173} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Chọn $N = 600$ để vượt ngưỡng 90\%.
+
+\textbf{Cấu hình huấn luyện:} 1.489.200 dòng train / 637.800 dòng dev, 2.482 user train / 1.063 user dev, tỷ lệ positive 0.15\%. Kết quả: best iteration 49, dev NDCG@10 (theo LightGBM) 0.2616.
+
+\subsection{P1b --- Báo cáo theo segment}
+
+\texttt{scripts/segment\_report.py} đọc \texttt{results/hybrid/per\_user\_metrics.csv} và xuất \texttt{results/hybrid/segment\_report.md}: nDCG/Recall theo bucket \texttt{n\_train} (0, 1--4, 5--20, 21+) và thể loại chính của user, kèm $\Delta$ và CI so với \texttt{hybrid\_3tier} và \texttt{sasrec}.
+
+\section{Kết quả}
+
+\subsection{Bảng metrics trên test ($k=10$, leave-one-out, 3509 user)}
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Model & nDCG@10 & Recall@10 \\
+\midrule
+popularity & 0.0092 & 0.0185 \\
+item\_knn & 0.0372 & 0.0784 \\
+content\_based & 0.0194 & 0.0393 \\
+knowledge\_based & 0.0238 & 0.0467 \\
+lightgcn & 0.0244 & 0.0490 \\
+sasrec & 0.1055 & 0.1995 \\
+\textbf{hybrid\_3tier} & \textbf{0.1163} & \textbf{0.2172} \\
+hybrid\_uniform & 0.0520 & 0.1026 \\
+hybrid\_capped\_2000 & 0.1082 & 0.1983 \\
+no\_cf & 0.1098 & 0.2066 \\
+no\_seq & 0.0291 & 0.0584 \\
+no\_cb & 0.1124 & 0.2072 \\
+hybrid\_3tier\_rerank & 0.1091 & 0.2001 \\
+hybrid\_3tier\_rerank\_capped & 0.0995 & 0.1818 \\
+rerank\_no\_cf & 0.1044 & 0.1955 \\
+rerank\_no\_cb & 0.1023 & 0.1892 \\
+rerank\_no\_kb & 0.1082 & 0.2006 \\
+rerank\_no\_metadata & 0.0988 & 0.1901 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Ý nghĩa thống kê}
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+So sánh & $\Delta$ nDCG@10 & CI 95\% & p Holm \\
+\midrule
+hybrid\_3tier vs sasrec & +0.0108 & [0.0071, 0.0149] & $<$0.0001 \\
+hybrid\_3tier\_rerank vs sasrec & +0.0036 & [$-0.0013$, 0.0084] & 0.0544 \\
+hybrid\_3tier\_rerank\_capped vs sasrec & $-0.0060$ & [$-0.0119$, $-0.0003$] & 0.3270 \\
+\textbf{hybrid\_3tier\_rerank vs hybrid\_3tier} & \textbf{$-0.0072$} & \textbf{[$-0.0117$, $-0.0030$]} & \textbf{0.0329} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Reranker không vượt được SASRec một cách có ý nghĩa, và \textbf{kém hơn rõ rệt} so với hybrid hiện tại.
+
+\subsection{Ablation theo nhóm đặc trưng}
+
+Trên cùng booster, đặt một nhóm đặc trưng về NaN:
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Nhóm bị bỏ & nDCG@10 \\
+\midrule
+(không bỏ) & 0.1091 \\
+cf & 0.1044 \\
+cb & 0.1023 \\
+kb & 0.1082 \\
+metadata & 0.0988 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Mỗi nhóm đều đóng góp dương \emph{bên trong reranker} (bỏ đi thì giảm), nhiều nhất là metadata. Tuy vậy, toàn bộ reranker vẫn thấp hơn blend 0.1163.
+
+\subsection{Phân tích trên tập dev}
+
+Đo NDCG@10 trên 968 dev user có positive, trong cùng top-600 ứng viên:
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Cách xếp hạng & NDCG@10 \\
+\midrule
+Stage-1 blend & 0.2003 \\
+Reranker hiện tại & 0.1891 \\
+Binary logistic, 50 rounds & 0.1920 \\
+Binary logistic, 150 rounds & 0.1915 \\
+LambdaRank nhỏ (leaves=7), 50 rounds & 0.1929 \\
+LambdaRank nhỏ (leaves=7), 150 rounds & 0.1960 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Không cấu hình nào vượt blend. Reranker kém ngay trên tập dùng để chọn mô hình, nên kết quả test là hệ quả của mô hình chứ không phải dao động ngẫu nhiên.
+
+\subsection{Đánh giá theo segment (P1b)}
+
+Với nhóm \texttt{n\_train}:
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Model & 21+ & 5--20 \\
+\midrule
+hybrid\_3tier & 0.1129 & 0.1865 \\
+hybrid\_3tier\_rerank & 0.1062 & 0.1682 \\
+rerank\_no\_metadata & 0.0971 & 0.1329 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+$\Delta$ của rerank so với hybrid ở nhóm 21+: $-0.0067$ $[-0.0113, -0.0020]$. Ở nhóm 5--20: $-0.0183$ $[-0.0476, 0.0070]$ (chưa đủ ý nghĩa, $n = 165$).
+
+Theo thể loại chính, rerank giảm có ý nghĩa ở Drama ($-0.0098$ $[-0.0170, -0.0028]$, $n = 1498$) và Romance ($-0.0187$ $[-0.0411, -0.0014]$, $n = 71$); Comedy giảm nhưng chưa đủ ý nghĩa ($-0.0053$).
+
+\section{Phân tích nguyên nhân}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Blend đã rất mạnh và đặc trưng \texttt{blend} chiếm phần lớn importance.} Reranker có ít dư địa để cải thiện, trong khi lambdarank với danh sách 600 ứng viên và $\sim$1 positive/user dễ học nhiễu.
+  \item \textbf{Mất cân bằng cực đoan (0.15\% positive)} cùng số user huấn luyện hữu hạn (2.482) làm mô hình khó tổng quát hóa sang item cuối cùng.
+  \item \textbf{Metadata kéo thứ hạng về phía phổ biến/cũ}, trong khi positive của ML-1M phụ thuộc mạnh vào chuỗi hành vi; ablation cho thấy bỏ metadata làm giảm mạnh hơn, nhưng chính metadata cũng có thể là nguồn overfit.
+  \item \textbf{Tín hiệu tuần tự đã bị blend khai thác gần hết} (\texttt{seq}=0.8); reranker chủ yếu sắp xếp lại phần đuôi, nơi nhãn gần như ngẫu nhiên.
+\end{enumerate}
+
+\section{Trạng thái so với kế hoạch}
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Mục & Trạng thái \\
+\midrule
+P0 reranker --- hạ tầng & Hoàn thành \\
+P0 reranker --- gate ứng viên & Đạt 91.7\% \\
+P0 reranker --- chỉ tiêu $\geq 0.120$ & \textbf{Không đạt} (0.1091, kết quả âm tính) \\
+P0 --- ablation feature-group & Có \\
+P1b segment report & Hoàn thành \\
+P1a co-visitation & Chưa làm \\
+P2a cải thiện SASRec & Chưa làm \\
+P2b content cho phim mới & Chưa làm \\
+P3a re-rank trong phiên & Chưa làm \\
+P3b ML-32M & Chưa làm \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Đề xuất tiếp theo}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Reranker dạng residual:} dùng \texttt{init\_score} = logit của blend (hoặc huấn luyện trên phần dư) để mô hình chỉ học phần hiệu chỉnh, thay vì học lại toàn bộ thứ hạng.
+  \item \textbf{Tăng số positive bằng prefix huấn luyện} (chấm SASRec trên đúng prefix qua \texttt{inference\_context}) thay vì chỉ một positive/user từ validation.
+  \item \textbf{Hard-negative mining}: lấy negative trong top-50 của blend thay vì toàn bộ top-600.
+  \item \textbf{Giới hạn phạm vi rerank} (ví dụ top-25 hoặc top-50) và học shrinkage $\lambda$ trên dev để không bao giờ tệ hơn blend.
+  \item \textbf{SASRec (P2a):} thêm embedding rating/hành vi, tune \texttt{maxlen}/\texttt{dropout}, và so sánh BERT4Rec trước khi đụng tới reranker.
+  \item \textbf{Dữ liệu mới hơn (ML-32M)} nếu cần giảm giới hạn ``phim cũ''.
+\end{enumerate}
+
+\section{File thay đổi}
+
+Mới:
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{backend/app/recommender/hybrid/rerank\_features.py}
+  \item \texttt{scripts/build\_rerank\_dataset.py}
+  \item \texttt{scripts/train\_reranker.py}
+  \item \texttt{scripts/segment\_report.py}
+  \item \texttt{tests/test\_rerank\_features.py}
+  \item \texttt{backend/artifacts/hybrid/reranker.txt}, \texttt{reranker.json}
+  \item \texttt{results/hybrid/rerank\_dataset.npz}, \texttt{rerank\_dataset.json}
+  \item \texttt{results/hybrid/per\_user\_metrics.csv}, \texttt{segment\_report.md}
+\end{itemize}
+
+Sửa:
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{backend/app/recommender/hybrid/three\_tier.py}
+  \item \texttt{scripts/run\_hybrid\_eval.py}
+  \item \texttt{evaluation/hybrid\_report.py}
+  \item \texttt{backend/requirements.txt}
+  \item \texttt{scripts/check\_private\_access.py}
+  \item \texttt{results/hybrid/metrics.csv}, \texttt{report.md}, \texttt{run\_config.json}, \texttt{run\_manifest.json}
+\end{itemize}
+
+Lưu ý: \texttt{.venv/} là môi trường cục bộ, không commit.
+
+\section{Lệnh tái lập}
+
+\begin{verbatim}
+# môi trường
+python -m venv .venv --system-site-packages
+.\.venv\Scripts\python.exe -m pip install "starlette==0.36.3"
+
+# test
+.\.venv\Scripts\python.exe -m pytest -q
+
+# P0
+.\.venv\Scripts\python.exe scripts\build_rerank_dataset.py --top-n 600
+.\.venv\Scripts\python.exe scripts\train_reranker.py
+.\.venv\Scripts\python.exe scripts\run_hybrid_eval.py --skip-coldstart
+
+# P1b
+.\.venv\Scripts\python.exe scripts\segment_report.py
+\end{verbatim}
+
+Ghi chú về thời gian chạy: \texttt{run\_hybrid\_eval.py} đánh giá 21 biến thể trên 3509 user; nếu không có \texttt{--skip-coldstart} thì còn chạy mô phỏng cold-start (huấn luyện lại mô hình theo từng độ dài lịch sử), nên lần chạy đầu vượt 40 phút và bị chuyển sang background. Các cảnh báo \texttt{torch.nn.transformer ... norm\_first} lặp lại chỉ là thông báo của \texttt{TransformerEncoder} trong SASRec, không phải lỗi.
+
+\end{document}
