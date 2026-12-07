@@ -1,289 +1,1386 @@
-% Compile with XeLaTeX or LuaLaTeX (Vietnamese needs a Unicode-capable font).
-% On Windows "Times New Roman" is available; swap for any Vietnamese-capable font.
-\documentclass[11pt,a4paper]{article}
+% Compile with XeLaTeX or LuaLaTeX.
+%   xelatex final_report.tex
+\documentclass[12pt,a4paper]{article}
+
 \usepackage{fontspec}
 \setmainfont{Times New Roman}
 \usepackage[vietnamese]{babel}
 \usepackage{geometry}
-\geometry{margin=2.5cm}
+\geometry{margin=2.8cm}
+\usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{longtable}
+\usepackage{amsmath}
+\usepackage{amssymb}
 \usepackage{hyperref}
 \usepackage{enumitem}
-\usepackage{amsmath}
 \usepackage{array}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{setspace}
+\usepackage{fancyhdr}
+\usepackage{caption}
 
-\title{Báo cáo triển khai cải tiến CineVerse}
-\author{Nhóm IT4613}
-\date{\today}
+\onehalfspacing
+\setlength{\parindent}{1.0cm}
+\setlength{\parskip}{0.15cm}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[L]{\small Hệ gợi ý phim CineVerse}
+\fancyfoot[R]{\small Trang \thepage}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  urlcolor=blue,
+  pdftitle={Báo cáo đề tài: Xây dựng hệ thống gợi ý phim lai ghép CineVerse trên MovieLens-1M}
+}
+
+\title{Báo cáo đề tài: \\ Xây dựng hệ thống gợi ý phim lai ghép CineVerse trên MovieLens-1M}
+\author{Nhóm 3}
+\date{}
 
 \begin{document}
-\maketitle
 
-\section{Tóm tắt}
+% ------------------------------------------------------------------
+% Trang bìa
+% ------------------------------------------------------------------
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+{\large ĐẠI HỌC BÁCH KHOA HÀ NỘI}\\[0.2cm]
+{\large TRƯỜNG CÔNG NGHỆ THÔNG TIN VÀ TRUYỀN THÔNG}\\[0.8cm]
+\includegraphics[width=0.52\textwidth]{img/bk_soict.jpg}\\[1.0cm]
+{\LARGE\bfseries BÁO CÁO ĐỀ TÀI}\\[0.35cm]
+{\Large\bfseries XÂY DỰNG HỆ THỐNG GỢI Ý PHIM \\ LAI GHÉP CINEVERSE TRÊN MOVIELENS-1M}\\[0.5cm]
+{\large HỌC PHẦN: HỆ GỢI Ý}\\[1.2cm]
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{rl}
+\textbf{Giảng viên hướng dẫn:} & PGS. TS. Nguyễn Thị Kim Anh \\
+\textbf{Nhóm sinh viên thực hiện:} & Lê Tùng Lâm - 202416259 \\
+ & Dương Đức Anh - 202416126 \\
+\textbf{Nhóm:} & 3 \\
+\textbf{Mã lớp:} & 172918 \\
+\end{tabular}
+\vfill
+Hà Nội, ngày ..... tháng ..... năm .....
+\end{center}
+\end{titlepage}
 
-Đợt triển khai này nhằm biến kiến trúc hybrid 4 module / 3 tầng từ \textbf{trộn điểm tuyến tính} ($\beta$) thành kiến trúc \textbf{hai giai đoạn có reranker học được} (retrieval $\rightarrow$ learning-to-rank), theo kế hoạch P0.
+% ------------------------------------------------------------------
+\tableofcontents
+\listoffigures
+\listoftables
+\newpage
 
-Kết quả: \textbf{hạ tầng reranker đã hoàn chỉnh và chạy được end-to-end, nhưng không đạt chỉ tiêu chất lượng}. Trên tập test, \texttt{hybrid\_3tier\_rerank} đạt nDCG@10 = \textbf{0.1091}, thấp hơn \texttt{hybrid\_3tier} hiện có (\textbf{0.1163}) một cách có ý nghĩa thống kê ($\Delta = -0.0072$, CI 95\% $[-0.0117, -0.0030]$, p Holm $= 0.0329$). Đây là kết quả âm tính trung thực, không phải lỗi cài đặt: reranker cũng kém hơn blend ngay trên tập dev dùng để early-stop (0.1891 so với 0.2003), và mọi cấu hình thay thế đã thử đều không vượt được blend.
+\section*{Tóm tắt}
+\addcontentsline{toc}{section}{Tóm tắt}
 
-Ngoài ra, đánh giá theo segment (P1b) đã được triển khai và cho thấy reranker thoái hóa chủ yếu ở người dùng có lịch sử dài (21+ rating) và ở các nhóm thể loại Drama / Romance.
+Báo cáo trình bày một hệ thống gợi ý phim lai ghép (CineVerse) trên MovieLens-1M, kết hợp bốn module: LightGCN cho lọc cộng tác đồ thị, SASRec cho tín hiệu tuần tự, Content-Based từ Tag Genome/TF-IDF và Knowledge-Based từ thuộc tính phim. Bốn module được phục vụ qua ba tầng: cascade (lọc và cắt ứng viên), switching (định tuyến cold-start) và weighted (trộn theo $\beta$ tối ưu trên validation). Hệ thống đạt nDCG@10 = 0,1163 và Recall@10 = 0,2172 trên 3.509 người dùng, vượt SASRec +0,0108 nDCG với khoảng tin cậy 95\% [0,0071; 0,0149]. Báo cáo cũng trình bày một thí nghiệm reranker hai giai đoạn bằng LightGBM cho kết quả âm tính có phân tích nguyên nhân, một ứng dụng web hoàn chỉnh React + FastAPI + SQLite, và bộ 182 bài kiểm thử tự động.
 
-\section{Môi trường và tái lập}
+\textbf{Từ khóa:} hệ gợi ý, hybrid, LightGCN, SASRec, content-based, knowledge-based, learning to rank, MovieLens-1M.
 
-\begin{longtable}{p{0.28\linewidth}p{0.64\linewidth}}
+\newpage
+
+% ------------------------------------------------------------------
+\section*{Lời nói đầu}
+\addcontentsline{toc}{section}{Lời nói đầu}
+
+Hệ gợi ý là một trong những thành phần cốt lõi của các nền tảng nội dung số. Với một dịch vụ xem phim trực tuyến, chất lượng gợi ý ảnh hưởng trực tiếp đến trải nghiệm người dùng, thời lượng xem và mức độ hài lòng của khách hàng. Khác với bài toán phân loại thông thường, bài toán gợi ý phải trả lời câu hỏi: trong hàng nghìn bộ phim, bộ phim nào là phù hợp nhất với từng người, tại từng thời điểm?
+
+Những năm gần đây, hướng tiếp cận của hệ gợi ý chuyển dần từ ma trận tương tác tĩnh sang các mô hình chuỗi hành vi và đồ thị. Mỗi hướng nắm bắt một khía cạnh khác nhau của sở thích người dùng: mô hình dựa trên đồ thị khai thác quan hệ cộng tác, mô hình tuần tự khai thác thứ tự xem, mô hình nội dung khai thác thể loại và mô tả phim, mô hình tri thức khai thác thuộc tính phim khi thiếu tương tác. Không có một mô hình đơn lẻ nào tối ưu cho mọi tình huống, đặc biệt khi dữ liệu có cold-start và phân phối lệch mạnh.
+
+Xuất phát từ thực tế đó, nhóm chúng em lựa chọn đề tài \textbf{“Xây dựng hệ thống gợi ý phim lai ghép CineVerse trên MovieLens-1M”}. Đề tài kết hợp bốn module gợi ý trong một kiến trúc ba tầng (cascade, switching, weighted), đồng thời triển khai một ứng dụng web có cơ sở dữ liệu, API và giao diện. Bên cạnh phần mô hình, nhóm xây dựng quy trình đánh giá offline có kiểm định thống kê (bootstrap CI, Wilcoxon, hiệu chỉnh Holm--Bonferroni) và ablation từng thành phần.
+
+Mục tiêu của đề tài không chỉ là đạt chỉ số gợi ý tốt mà còn hiểu rõ vì sao một thành phần đóng góp, khi nào nó hữu ích và giới hạn của dữ liệu nằm ở đâu. Nhóm cũng trình bày trung thực một thí nghiệm mở rộng có kết quả âm tính (reranker hai giai đoạn).
+
+Trong quá trình thực hiện, nhóm đã nhận được sự hướng dẫn của cô Nguyễn Thị Kim Anh. Do giới hạn về thời gian và kiến thức, báo cáo khó tránh khỏi thiếu sót; nhóm rất mong nhận được ý kiến đóng góp của Thầy/Cô và các bạn.
+
+Chúng em xin chân thành cảm ơn!
+\newpage
+
+% ------------------------------------------------------------------
+\section*{Phân công công việc và đánh giá thành viên}
+\addcontentsline{toc}{section}{Phân công công việc và đánh giá thành viên}
+
+Bảng~\ref{tab:phantcong} trình bày phân công công việc và đánh giá của nhóm về kết quả thực hiện của từng thành viên.
+
+\begin{table}[H]
+\centering
+\caption{Phân công công việc và đánh giá của nhóm}
+\label{tab:phantcong}
+\begin{tabular}{llll}
 \toprule
-Hạng mục & Trạng thái \\
+Thành viên & Công việc & Đánh giá & Đóng góp \\
 \midrule
-Python & 3.12.7 (Windows, không có \texttt{.venv} sẵn) \\
-Môi trường & Tạo \texttt{.venv} với \texttt{--system-site-packages}, pin \texttt{starlette==0.36.3} để khớp \texttt{fastapi==0.109.2} \\
-Nguyên nhân & Môi trường toàn cục có \texttt{starlette 1.10.0} (không tương thích FastAPI 0.109: \texttt{APIRouter(on\_startup=...)} đã bị bỏ) \\
-Dữ liệu & \texttt{data/processed/ml-1m} có sẵn; không cần raw ML-1M \\
-Artifacts & \texttt{backend/artifacts/hybrid/} có \texttt{lightgcn.pt}, \texttt{sasrec.pt}, idmaps, \texttt{beta.json}, \texttt{config.json}, \texttt{content\_features.npz} \\
-LightGBM & 4.6.0 (đã có trong môi trường; thêm vào \texttt{backend/requirements.txt}) \\
+Lê Tùng Lâm - 202416259 & ... & ... & ... \\
+Dương Đức Anh - 202416126 & ... & ... & ... \\
 \bottomrule
-\end{longtable}
-
-Một lỗi tương thích Windows có sẵn đã được sửa: \texttt{scripts/check\_private\_access.py} so khớp chuỗi POSIX \texttt{/recommender/models/} nên không bao giờ khớp đường dẫn Windows. Đổi sang \texttt{path.as\_posix()}.
-
-Bộ test: \textbf{173 passed} trước thay đổi, \textbf{182 passed} sau (thêm 9 test mới cho reranker feature).
-
-\section{Đã triển khai}
-
-\subsection{P0 --- Reranker học được}
-
-\begin{longtable}{p{0.42\linewidth}p{0.5\linewidth}}
-\toprule
-File & Vai trò \\
-\midrule
-\texttt{hybrid/rerank\_features.py} & Trích đặc trưng dùng chung cho train và serving; khai báo \texttt{FEATURE\_GROUPS} để ablation theo nhóm \\
-\texttt{scripts/build\_rerank\_dataset.py} & Sinh dataset từ validation: stage-1 top-N, nhãn từ validation, gate candidate recall, chia val-train/val-dev 70/30 \\
-\texttt{scripts/train\_reranker.py} & Huấn luyện LightGBM \texttt{lambdarank}, early stopping trên val-dev \\
-\texttt{hybrid/three\_tier.py} & Stage 2 tùy chọn: \texttt{reranker\_path}, \texttt{rerank\_top\_n}, \texttt{rerank\_drop\_groups}; thiếu artifact thì fallback weighted như cũ \\
-\texttt{scripts/run\_hybrid\_eval.py} & Thêm 6 dòng đánh giá reranker + ablation, lưu per-user metrics, CI cho rerank \\
-\texttt{evaluation/hybrid\_report.py} & Cập nhật \texttt{METRICS\_ROWS}, hiển thị significance bổ sung \\
-\texttt{tests/test\_rerank\_features.py} & 9 test cho feature builder, drop groups, genre profiles, fallback \\
-\bottomrule
-\end{longtable}
-
-Đặc trưng (23 chiều): điểm 4 module (\texttt{cf}, \texttt{seq}, \texttt{cb}, \texttt{kb}) dạng raw/normalized/rank, \texttt{blend}, cờ \texttt{has\_*}, metadata phim (genre match, năm, popularity, avg rating, vote count), và thông tin user (\texttt{n\_train}, cold flag).
-
-\textbf{Candidate recall gate:}
+\end{tabular}
+\end{table}
 
 \begin{center}
+\emph{Công việc làm chung: chọn hướng tiếp cận, xây dựng và đánh giá mô hình trên cùng một tập dữ liệu kiểm thử, rà soát báo cáo.}
+\end{center}
+
+% ------------------------------------------------------------------
+\section{Giới thiệu}
+
+\subsection{Lí do chọn đề tài}
+
+Hệ gợi ý phim đứng trước ba thách thức lớn.
+
+\textbf{Dữ liệu thưa và lệch.} Trên MovieLens-1M, mật độ tương tác chỉ khoảng 4,47\% (độ thưa 95,53\%): mỗi người dùng mới đánh giá vài chục đến vài trăm trong số hơn 3.700 bộ phim. Một mô hình chỉ dựa vào đồng xuất hiện sẽ gặp khó khăn với phim ít người xem, trong khi một mô hình chỉ dựa vào nội dung lại bỏ qua sở thích chung của cộng đồng.
+
+\textbf{Sở thích có tính tuần tự.} Người dùng xem phim theo chuỗi: cùng đạo diễn, cùng thể loại, cùng tâm trạng. Bỏ qua thứ tự thời gian là bỏ mất thông tin quan trọng. Trong ML-1M, mỗi người dùng có trung bình 165,6 lượt đánh giá, đủ để thấy rõ chuỗi sở thích dài hạn.
+
+\textbf{Cold-start.} Người dùng mới chưa có lịch sử, phim mới chưa có đánh giá. Không một mô hình học từ tương tác nào xử lý được trường hợp này nếu không có nguồn thông tin khác như thuộc tính phim hay hồ sơ người dùng.
+
+Nhóm chọn hướng hybrid đa module: kết hợp lọc cộng tác đồ thị (LightGCN), mô hình tuần tự (SASRec), mô hình nội dung (Content-Based) và mô hình tri thức (Knowledge-Based) thay vì phụ thuộc vào một mô hình duy nhất. Đề tài cũng đặt câu hỏi thực nghiệm: khi nào việc kết hợp nhiều module thực sự mang lại lợi ích, và khi nào nó chỉ tái hiện mô hình mạnh nhất?
+
+Có một lí do thực tiễn nữa. Repo của nhóm không chỉ chứa notebook thí nghiệm mà còn là một ứng dụng hoàn chỉnh: cơ sở dữ liệu SQLite, API FastAPI, giao diện React, đăng nhập, đánh giá phim và watchlist. Việc triển khai trọn vẹn từ mô hình đến sản phẩm buộc nhóm phải đối diện với những vấn đề ít xuất hiện trong notebook: artifact serving, fallback khi thiếu dữ liệu, cold-start theo người dùng thật, và giữ cho 182 bài kiểm thử luôn xanh.
+
+\subsection{Mục tiêu nghiên cứu}
+
+\subsubsection{Mục tiêu tổng quát}
+
+Xây dựng, huấn luyện và đánh giá một hệ thống gợi ý phim hoàn chỉnh trên MovieLens-1M, có kiến trúc hybrid nhiều module và nhiều tầng phục vụ, kèm ứng dụng web thử nghiệm (CineVerse) và quy trình đánh giá offline có kiểm định thống kê.
+
+\subsubsection{Mục tiêu cụ thể}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Triển khai bốn module gợi ý độc lập: LightGCN (lọc cộng tác đồ thị), SASRec (tuần tự), Content-Based (Tag Genome/TF-IDF), Knowledge-Based (điểm phim, năm, thể loại, độ tuổi).
+  \item Thiết kế kiến trúc ba tầng: cascade (lọc ràng buộc, loại phim đã xem, cắt ứng viên), switching (định tuyến theo cold-start), weighted (trộn điểm theo trọng số $\beta$).
+  \item Tối ưu $\beta$ trên tập validation bằng lưới tìm kiếm, không dùng tập test để chọn siêu tham số.
+  \item Đánh giá bằng nDCG@10 và Recall@10, có khoảng tin cậy bootstrap, kiểm định Wilcoxon và hiệu chỉnh đa phép so sánh.
+  \item Thực hiện ablation từng thành phần: bỏ CF, bỏ tuần tự, bỏ nội dung, trộn đều, cắt ứng viên.
+  \item Thử nghiệm mở rộng một reranker hai giai đoạn (Stage 1 $\rightarrow$ LightGBM) và báo cáo trung thực kết quả.
+  \item Xây dựng ứng dụng CineVerse: React (Vite) + FastAPI + SQLite, có đăng nhập, đánh giá phim, watchlist, API gợi ý và 182 bài kiểm thử tự động.
+\end{itemize}
+
+\subsection{Phạm vi và đóng góp}
+
+Phạm vi offline giới hạn ở MovieLens-1M với giao thức leave-one-out. Ứng dụng thử nghiệm dùng cùng artifacts cho 500 phim ML-1M được import và 20 phim demo có poster/trailer.
+
+Các đóng góp chính:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item Kiến trúc hybrid bốn module ba tầng, có contract thống nhất cho từng module và cơ chế switching tường minh cho cold-start.
+  \item Quy trình đánh giá có kiểm định thống kê: bootstrap CI ghép cặp, Wilcoxon, hiệu chỉnh Holm, ablation từng module và báo cáo theo segment.
+  \item Ứng dụng CineVerse hoàn chỉnh với 182 bài kiểm thử.
+  \item Một kết quả âm tính được ghi nhận đầy đủ: reranker LightGBM không vượt được trộn tuyến tính đã tune trên ML-1M, kèm phân tích nguyên nhân.
+\end{enumerate}
+
+\subsection{Cấu trúc báo cáo}
+
+Chương 2 trình bày cơ sở lý thuyết. Chương 3 phân tích dữ liệu. Chương 4 mô tả kiến trúc và cách triển khai. Chương 5 báo cáo thực nghiệm. Chương 6 mô tả hệ thống thử nghiệm. Chương 7 kết luận.
+
+% ------------------------------------------------------------------
+\section{Cơ sở lý thuyết và các mô hình liên quan}
+
+Chương này trình bày nền tảng của bài toán gợi ý phim, các họ mô hình được dùng trong dự án và các thước đo đánh giá. Phần cuối chương giới thiệu kiến thức cần thiết cho tầng học xếp hạng.
+
+\subsection{Tổng quan bài toán gợi ý}
+
+Cho tập người dùng $\mathcal{U}$, tập phim $\mathcal{I}$ và ma trận tương tác $R \in \mathbb{R}^{|\mathcal{U}| \times |\mathcal{I}|}$ (rating hoặc tín hiệu ẩn), bài toán gợi ý là học một hàm điểm $f(u, i; \theta)$ sao cho phim phù hợp với người dùng có điểm cao hơn. Với mỗi người dùng, hệ thống trả về danh sách xếp hạng:
+
+\begin{equation}
+\hat{y}_u = \operatorname{arg\,top\text{-}k}_{i \in \mathcal{I} \setminus \mathcal{I}_u^{seen}} f(u, i; \theta).
+\end{equation}
+
+Trong dự án, tín hiệu đánh giá là rating tường minh $1..5$; phim được coi là liên quan khi rating $\geq 4$. Cách chọn ngưỡng này dựa trên phân phối dữ liệu: 57,52\% rating từ 4 trở lên, nên ngưỡng 4 tách được "phim người dùng thích" khỏi phần còn lại mà không quá chặt.
+
+\subsection{Lọc cộng tác và phân rã ma trận}
+
+\subsubsection{Láng giềng theo item}
+
+Item-based KNN dự đoán sở thích dựa trên các item người dùng đã thích. Với độ tương đồng cosine giữa vector item:
+
+\begin{equation}
+sim(i,j) = \frac{r_i \cdot r_j}{\lVert r_i \rVert \, \lVert r_j \rVert}, \qquad
+\hat{s}(u,i) = \sum_{j \in \mathcal{I}_u} sim(i,j).
+\end{equation}
+
+Đây là baseline mạnh trên dữ liệu rating dày, và trong dự án nó đạt nDCG@10 = 0,0372.
+
+\subsubsection{Phân rã ma trận và BPR}
+
+Matrix Factorization ánh xạ người dùng và phim vào không gian ẩn $d$ chiều:
+
+\begin{equation}
+\hat{r}_{ui} = p_u^\top q_i + b_u + b_i + \mu.
+\end{equation}
+
+Với dữ liệu ẩn, BPR tối ưu xác suất người dùng thích item dương hơn item âm:
+
+\begin{equation}
+\mathcal{L}_{BPR} = -\sum_{(u,i,j)} \log \sigma(\hat{r}_{ui} - \hat{r}_{uj}) + \lambda \lVert \Theta \rVert^2.
+\end{equation}
+
+\subsubsection{LightGCN}
+
+LightGCN bỏ phép biến đổi tuyến tính và hàm kích hoạt, chỉ giữ lan truyền và gộp láng giềng trên đồ thị lưỡng phân người dùng--item:
+
+\begin{equation}
+e_u^{(k+1)} = \sum_{i \in \mathcal{N}(u)} \frac{e_i^{(k)}}{\sqrt{|\mathcal{N}(u)|\,|\mathcal{N}(i)|}},
+\qquad
+e_i^{(k+1)} = \sum_{u \in \mathcal{N}(i)} \frac{e_u^{(k)}}{\sqrt{|\mathcal{N}(i)|\,|\mathcal{N}(u)|}}.
+\end{equation}
+
+Biểu diễn cuối là trung bình các tầng:
+
+\begin{equation}
+e_u = \frac{1}{K+1}\sum_{k=0}^{K} e_u^{(k)}, \qquad e_i = \frac{1}{K+1}\sum_{k=0}^{K} e_i^{(k)},
+\end{equation}
+
+và điểm gợi ý là $e_u^\top e_i$. Việc bỏ phi tuyến làm mô hình nhẹ hơn nhiều so với GCN cổ điển mà vẫn giữ được hiệu ứng lan truyền thông tin qua nhiều bước. Trong dự án, LightGCN dùng $d = 64$, $K = 3$ lớp và 30 epoch, huấn luyện bằng BPR.
+
+\subsection{Mô hình gợi ý tuần tự}
+
+\subsubsection{GRU4Rec}
+
+GRU4Rec mô hình hóa một phiên như chuỗi thời gian bằng mạng hồi quy có cổng. Tại bước $t$:
+
+\begin{align}
+z_t &= \sigma(W_z x_t + U_z h_{t-1}), \\
+r_t &= \sigma(W_r x_t + U_r h_{t-1}), \\
+\tilde{h}_t &= \tanh(W_h x_t + U_h (r_t \odot h_{t-1})), \\
+h_t &= (1 - z_t) \odot h_{t-1} + z_t \odot \tilde{h}_t.
+\end{align}
+
+Trạng thái ẩn cuối được dùng để dự đoán sản phẩm tiếp theo. Hàm mất mát thường là BPR hoặc TOP1 thay vì cross-entropy, vì mục tiêu là thứ hạng chứ không phải xác suất tuyệt đối.
+
+\subsubsection{SASRec}
+
+SASRec thay RNN bằng Transformer có mặt nạ nhân quả. Đầu vào là tổng embedding item và embedding vị trí:
+
+\begin{equation}
+x_t = e_{v_t} + p_t.
+\end{equation}
+
+Mỗi khối gồm Multi-Head Self-Attention, FFN, residual connection và layer normalization:
+
+\begin{align}
+\mathrm{Attention}(Q,K,V) &= \mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d}}\right)V, \\
+\mathrm{FFN}(x) &= \mathrm{ReLU}(xW_1 + b_1)W_2 + b_2.
+\end{align}
+
+Điểm của item $v$ cho bước kế tiếp là tích vô hướng giữa trạng thái ẩn cuối $h_t$ và embedding item $e_v$ (weight tying):
+
+\begin{equation}
+r_{v,t} = h_t^\top e_v.
+\end{equation}
+
+Dự án dùng maxlen 50, hidden 64, 2 khối, 2 head, dropout 0,2, hàm mất mát cross-entropy trên toàn bộ item, early stopping theo nDCG@10 trên validation. Weight tying giúp bảng embedding đóng hai vai trò (đầu vào và đầu ra), giảm số tham số và giữ $h_t$, $e_v$ trong cùng một không gian.
+
+\subsubsection{BERT4Rec}
+
+BERT4Rec dùng Transformer hai chiều với tác vụ Cloze: một tỷ lệ item trong chuỗi bị che, mô hình dự đoán item gốc từ ngữ cảnh hai phía:
+
+\begin{equation}
+P(v_m = v^* \mid S^{masked}) = \mathrm{softmax}\big(\mathrm{GELU}(h_m W^P + b^P) E^\top\big).
+\end{equation}
+
+Ngữ cảnh toàn diện giúp biểu diễn item tốt hơn, đổi lại chi phí huấn luyện cao hơn vì mô hình cần hội tụ chậm hơn. BERT4Rec được nhắc ở đây như mô hình tham chiếu; dự án chưa triển khai nó trong pipeline chính.
+
+\subsection{Gợi ý dựa trên nội dung}
+
+Content-Based gợi ý theo độ tương đồng giữa hồ sơ người dùng và đặc trưng item:
+
+\begin{equation}
+profile_u = \sum_{i \in \mathcal{I}_u^{+}} w_{ui}\, x_i, \qquad
+\hat{s}(u,i) = \frac{profile_u \cdot x_i}{\lVert profile_u \rVert \, \lVert x_i \rVert}.
+\end{equation}
+
+Trong dự án, $x_i$ là đặc trưng Tag Genome (ML-25M) hoặc TF-IDF thể loại của phim, lưu trong \texttt{data/processed/ml-1m/item\_features.npz}. Hồ sơ người dùng được xây từ các phim rating cao, có trọng số theo rating.
+
+\subsection{Gợi ý dựa trên tri thức}
+
+Knowledge-Based không học từ tương tác mà dùng tri thức miền: thuộc tính item và ràng buộc của người dùng. Trong dự án, điểm tiện ích kết hợp ba thành phần:
+
+\begin{equation}
+score_{KB}(i) = 0{,}5\,\widehat{wr}(i) + 0{,}3\,genre\_affinity(u,i) + 0{,}2\,recency(i),
+\end{equation}
+
+với $\widehat{wr}$ là weighted rating kiểu IMDB (trung bình rating co về trung bình toàn cục theo số lượt):
+
+\begin{equation}
+\widehat{wr} = \frac{v}{v + m}\bar{r} + \frac{m}{v + m}\bar{R},
+\end{equation}
+
+trong đó $v$ là số lượt, $\bar{r}$ là rating trung bình của phim, $\bar{R}$ là rating trung bình toàn cục, $m = 50$ là ngưỡng co. Thành phần $genre\_affinity$ là cosine giữa hồ sơ thể loại người dùng và vector thể loại phim, còn $recency$ ưu tiên phim gần năm tham chiếu 2000.
+
+\subsection{Các họ mô hình khác}
+
+Ngoài bốn họ mô hình dùng trong dự án, tài liệu gợi ý còn đề cập nhiều hướng khác. Bảng~\ref{tab:families} tóm tắt ưu nhược điểm.
+
+\begin{table}[H]
+\centering
+\caption{So sánh các họ mô hình gợi ý}
+\label{tab:families}
+\begin{tabular}{p{0.16\linewidth}p{0.24\linewidth}p{0.24\linewidth}p{0.24\linewidth}}
+\toprule
+Họ & Ví dụ & Ưu điểm & Hạn chế \\
+\midrule
+Lọc cộng tác & ItemKNN, MF/BPR, NCF, LightGCN & Mạnh khi dữ liệu dày, không cần metadata & Cold-start, khó giải thích \\
+Tuần tự & GRU4Rec, SASRec, BERT4Rec & Nắm thứ tự và ý định ngắn hạn & Cần lịch sử đủ dài, nặng hơn \\
+Nội dung & TF-IDF, Tag Genome & Xử lý item mới, giải thích được & Không học sở thích cộng đồng \\
+Tri thức & Rule-based, ràng buộc & Xử lý user mới, đảm bảo ràng buộc & Không cá nhân hóa sâu \\
+Lai & Weighted, switching, stacking & Bù trừ điểm yếu của từng họ & Phức tạp, dễ tune quá mức \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Các mô hình sinh (AutoRec, MultVAE) và đồ thị mở rộng (NGCF, PinSage, SR-GNN) cũng là hướng đáng tham khảo. Nhóm chọn bốn module đơn giản hơn vì mục tiêu là so sánh có kiểm soát trên cùng một dữ liệu và cùng một protocol, không phải tối đa hóa một con số leaderboard.
+
+\subsection{Giao thức đánh giá}
+
+Có ba lựa chọn lớn khi đánh giá offline.
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Cách chia:} random (dễ lạc quan), temporal (giữ thứ tự thời gian), hoặc leave-one-out (mỗi người một item test). Dự án dùng leave-one-out vì nó mô phỏng “dự đoán phim tiếp theo” và cho một positive mỗi người.
+  \item \textbf{Tập ứng viên:} toàn catalog, hoặc lấy mẫu âm (ví dụ 100 negative mỗi positive). Lấy mẫu làm metric đẹp hơn nhiều và che giấu yếu điểm trên toàn catalog. Dự án chấm trên toàn catalog.
+  \item \textbf{Cách tổng hợp:} micro (gộp tất cả) hoặc macro (trung bình theo người dùng). Dự án dùng macro để người dùng ít hoạt động không bị lấn át.
+\end{itemize}
+
+Cách chọn này khắt khe hơn phần lớn benchmark công bố, nên con số tuyệt đối thấp hơn. Điều quan trọng là mọi mô hình trong dự án được đánh giá cùng một cách, nên so sánh giữa chúng vẫn hợp lệ.
+
+\subsection{Kết hợp đa mô hình và học xếp hạng}
+
+\subsubsection{Các kiểu kết hợp}
+
+Có bốn cách ghép mô hình thường dùng:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Weighted:} cộng điểm đã chuẩn hóa với trọng số $\beta$.
+  \item \textbf{Switching:} chọn một mô hình theo điều kiện (ví dụ cold-start).
+  \item \textbf{Cascade:} lọc ứng viên bằng tầng trước rồi mới chấm điểm tầng sau.
+  \item \textbf{Stacking / learning to rank:} học một mô hình trên đầu ra của các mô hình khác.
+\end{itemize}
+
+Dự án dùng cả bốn: weighted ở tầng 3, switching ở tầng 2, cascade ở tầng 1 và thử nghiệm stacking ở P0.
+
+\subsubsection{Trộn tuyến tính có trọng số}
+
+\begin{equation}
+s(i) = \sum_{m} \beta_m\, \widetilde{s}_m(i), \qquad \sum_m \beta_m = 1,
+\end{equation}
+
+với $\widetilde{s}_m$ là điểm module đã chuẩn hóa min-max trên tập ứng viên, và $\beta = (\beta_{cf}, \beta_{seq}, \beta_{cb})$ trong dự án.
+
+\subsubsection{Learning to Rank}
+
+Khi có nhiều đặc trưng cho mỗi cặp (người dùng, ứng viên), có thể học mô hình xếp hạng thay vì trộn tuyến tính. Ba họ mục tiêu:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Pointwise:} học xác suất tương tác của từng ứng viên (binary logistic).
+  \item \textbf{Pairwise:} học thứ tự giữa hai ứng viên (RankNet).
+  \item \textbf{Listwise:} tối ưu trực tiếp một metric của cả danh sách (LambdaRank, ListNet).
+\end{itemize}
+
+LambdaRank nhân gradient với chênh lệch NDCG khi hoán đổi hai tài liệu:
+
+\begin{equation}
+\lambda_{ij} = \frac{\partial \mathcal{L}}{\partial s_i} = \frac{-\sigma}{1 + e^{\sigma(s_i - s_j)}} \,\big|\Delta NDCG_{ij}\big|.
+\end{equation}
+
+LightGBM hỗ trợ mục tiêu \texttt{lambdarank} với dữ liệu nhóm theo query (trong dự án là nhóm theo người dùng).
+
+\subsection{Thước đo đánh giá}
+
+Với danh sách gợi ý $P_u$ và tập item liên quan $G_u$:
+
+\begin{align}
+Recall@k &= \frac{|P_u^{k} \cap G_u|}{|G_u|}, \\
+Precision@k &= \frac{|P_u^{k} \cap G_u|}{k}, \\
+DCG@k &= \sum_{r=1}^{k} \frac{2^{rel_r} - 1}{\log_2(r+1)}, \qquad
+nDCG@k = \frac{DCG@k}{IDCG@k}, \\
+MAP@k &= \frac{1}{\min(|G_u|, k)}\sum_{r=1}^{k} \mathbb{1}[P_u[r] \in G_u] \cdot \frac{\#hits \leq r}{r}, \\
+MRR@k &= \max_{r \leq k} \frac{\mathbb{1}[P_u[r] \in G_u]}{r},
+\end{align}
+
+trong đó $rel_i = \max(rating_i - 3, 0)$ cho nDCG.
+
+Ngoài các metric theo người dùng, nhóm theo dõi các metric toàn cục:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Co}-verage: tỷ lệ item trong catalog có ít nhất một lần được gợi ý.
+  \item \textbf{Diversity:} $1 - $ độ tương đồng trung bình giữa các item trong cùng danh sách gợi ý.
+  \item \textbf{Novelty:} $-\log_2\big(count(i)/n_{users}\big)$, trung bình trên các item được gợi ý.
+\end{itemize}
+
+\subsection{Kiểm định thống kê}
+
+Khoảng tin cậy của hiệu số giữa hai mô hình được ước lượng bằng paired bootstrap:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item Tính $d_u = metric_u(A) - metric_u(B)$ cho từng người dùng.
+  \item Lấy $B$ mẫu có hoàn lại từ $\{d_u\}$, mỗi mẫu tính trung bình.
+  \item Lấy phân vị 2,5\% và 97,5\% của phân phối trung bình.
+\end{enumerate}
+
+Kiểm định Wilcoxon signed-rank cho p-value của giả thuyết "hai mô hình không khác nhau". Khi so sánh nhiều mô hình cùng lúc, p-value được hiệu chỉnh Holm--Bonferroni để giữ sai số loại I dưới 0,05.
+
+% ------------------------------------------------------------------
+\section{Phân tích dữ liệu}
+
+\subsection{Tổng quan bộ dữ liệu MovieLens-1M}
+
+MovieLens-1M là bộ dữ liệu công khai gồm đánh giá phim của người dùng. Bảng~\ref{tab:dataset} tóm tắt các thống kê do nhóm tính trực tiếp trên \texttt{data/processed/ml-1m/ratings.csv}.
+
+\begin{table}[H]
+\centering
+\caption{Thống kê MovieLens-1M (phần có rating)}
+\label{tab:dataset}
+\begin{tabular}{lr}
+\toprule
+Thành phần & Giá trị \\
+\midrule
+Số lượt đánh giá & 1.000.209 \\
+Số người dùng & 6.040 \\
+Số phim có rating & 3.706 \\
+Độ thưa (sparsity) & 95,53\% \\
+Tỷ lệ rating $\geq 4$ & 57,52\% \\
+Trung vị số rating/người dùng & 96 \\
+Trung bình số rating/người dùng & 165,6 \\
+Trung vị số rating/phim & 123,5 \\
+Năm phát hành & 1919 -- 2000 (trung vị 1994) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Phân tích khám phá dữ liệu}
+
+\subsubsection{Phân phối rating}
+
+Hình~\ref{fig:rating} cho thấy phân phối rating lệch về phía tích cực: rating 4 chiếm nhiều nhất (34,89\%), sau đó là rating 3 (26,11\%) và rating 5 (22,63\%). Chỉ 5,62\% rating là 1. Điều này phản ánh cả sở thích người dùng lẫn tâm lý "chỉ đánh giá phim đã chọn xem".
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{img/rating_distribution.png}
+\caption{Phân phối rating trong MovieLens-1M}
+\label{fig:rating}
+\end{figure}
+
+Vì phần lớn rating nằm ở nửa trên của thang điểm, nhóm chọn ngưỡng liên quan $rating \geq 4$ cho các metric xếp hạng. Ngưỡng này khớp với định nghĩa "phim người dùng thích" và tránh việc mô hình được thưởng vì dự đoán đúng các phim trung tính.
+
+\subsubsection{Hoạt động theo người dùng}
+
+Hình~\ref{fig:user} biểu diễn số rating mỗi người dùng theo thang log. Số rating trải từ 20 đến 2.314, trung vị 96. Có một nhóm nhỏ người dùng đóng góp lượng lớn tương tác. Hệ quả là metric trung bình theo người dùng (macro) khác đáng kể so với metric gộp (micro). Nhóm chọn macro-average để mỗi người dùng có trọng số như nhau, tránh để vài "power user" chi phối kết quả.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{img/user_activity.png}
+\caption{Số rating mỗi người dùng (thang log)}
+\label{fig:user}
+\end{figure}
+
+\subsubsection{Đuôi dài và thiên kiến phổ biến}
+
+Hình~\ref{fig:tail} là phân phối độ phổ biến của phim theo thang log-log. Top 1\% phim chiếm 8,73\% tổng tương tác; top 5\% chiếm 28,28\%. Mức tập trung thấp hơn nhiều so với dữ liệu thương mại điện tử (nơi top 1\% có thể chiếm gần 40\%), nhưng vẫn đủ để các mô hình popularity có lợi thế trên phim phổ biến. Đây là lí do nhóm theo dõi coverage và dùng content-based để phủ phim ngách.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{img/item_popularity.png}
+\caption{Phân phối độ phổ biến của phim (log-log)}
+\label{fig:tail}
+\end{figure}
+
+\subsubsection{Khoảng thời gian và giới hạn dữ liệu}
+
+Hình~\ref{fig:year} cho thấy phim tập trung mạnh vào thập niên 1990. Toàn bộ phim trong ML-1M phát hành trước hoặc trong năm 2000; không có phim sau 2000. Điều này có hệ quả trực tiếp: mô hình học trên dữ liệu cũ sẽ gợi ý thiên về phim cũ. Ứng dụng CineVerse bổ sung bước ưu tiên phim từ 2000 trở lại trong danh sách hiển thị, nhưng không thể bù cho việc thiếu embedding của phim mới.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{img/release_years.png}
+\caption{Phân bố năm phát hành của phim trong ML-1M}
+\label{fig:year}
+\end{figure}
+
+\subsubsection{Cold-start}
+
+Ba loại cold-start xuất hiện trong dữ liệu và trong ứng dụng:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Người dùng mới:} không có lịch sử, không thể dùng CF hay SASRec.
+  \item \textbf{Phim mới:} không có rating, không có embedding học được.
+  \item \textbf{Phiên ngắn:} người dùng có quá ít tương tác để mô hình tuần tự phát huy.
+\end{itemize}
+
+Đây là động lực trực tiếp của kiến trúc switching và của knowledge-based module.
+
+\subsubsection{Thể loại phim}
+
+Hình~\ref{fig:genre} đếm số phim theo từng thể loại. Một phim có thể thuộc nhiều thể loại, nên tổng các cột lớn hơn 3.706. Drama (1.493 phim) và Comedy (1.163) áp đảo; Action, Thriller và Romance theo sau. Sự mất cân bằng thể loại này giải thích vì sao các mô hình có xu hướng gợi ý phim Drama/Comedy nhiều hơn, và vì sao đánh giá theo thể loại (Mục 5.6) cần thiết để phát hiện chỗ mô hình yếu.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{img/genre_distribution.png}
+\caption{Số phim theo thể loại (một phim có thể có nhiều thể loại)}
+\label{fig:genre}
+\end{figure}
+
+\subsubsection{Phân bố tương tác theo thời gian}
+
+Năm phát hành của phim dừng ở 2000, nhưng các rating lại được ghi trong giai đoạn 2000--2003: 904.757 rating (90,5\%) rơi vào năm 2000, phần còn lại rải đều đến 2003 (Hình~\ref{fig:timeline}). Điều này có nghĩa dữ liệu phản ánh sở thích của người dùng ngay sau khi các phim được phát hành, không phải sở thích hiện đại. Khi đọc kết quả offline, cần nhớ bối cảnh thời gian này.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{img/ratings_timeline.png}
+\caption{Số rating theo tháng (2000--2003)}
+\label{fig:timeline}
+\end{figure}
+
+\subsubsection{Nhân khẩu học người dùng}
+
+Hình~\ref{fig:demo} tóm tắt giới tính và nhóm tuổi. Có 4.331 người dùng nam và 1.709 nữ; nhóm tuổi 25 chiếm đông nhất (2.096), sau đó là 35 (1.193) và 18 (1.103). Các nhóm tuổi trong ML-1M là các khoảng rời rạc (dưới 18, 18, 25, 35, 45, 50, 56). Thông tin nhân khẩu học chưa được dùng trong mô hình hiện tại, nhưng là nguồn đặc trưng tiềm năng cho hướng phát triển.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{img/demographics.png}
+\caption{Phân bố giới tính và nhóm tuổi của người dùng}
+\label{fig:demo}
+\end{figure}
+
+\subsection{Chia dữ liệu}
+
+Nhóm dùng giao thức leave-one-out: với mỗi người dùng có ít nhất 5 rating, item cuối (theo timestamp) làm test, item áp chót làm validation, phần còn lại làm train. Người dùng và item phải có ít nhất 5 rating trong train. Bảng~\ref{tab:split} tóm tắt.
+
+\begin{table}[H]
+\centering
+\caption{Tóm tắt split leave-one-out sau khi lọc}
+\label{tab:split}
+\begin{tabular}{lr}
+\toprule
+Thành phần & Giá trị \\
+\midrule
+Người dùng trong train & 6.040 \\
+Item trong train (catalog đánh giá) & khoảng 3.700 \\
+Người dùng được chấm trên test & 3.509 \\
+Ngưỡng liên quan & rating $\geq 4$ \\
+Ứng viên mỗi người dùng & toàn bộ catalog trừ phim đã xem \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Số người dùng được chấm (3.509) nhỏ hơn số người dùng trong train (6.040) vì hàm đánh giá chỉ tính những người có ít nhất một item test liên quan. Đây là quy ước chung của đánh giá ranking: người không có item liên quan trong test không đóng góp vào nDCG/Recall.
+
+Việc không lấy mẫu âm là một lựa chọn có chủ ý. Nhiều benchmark lấy ngẫu nhiên 100 negative cho mỗi positive, cách này làm metric đẹp hơn nhiều và che giấu yếu điểm của mô hình trên toàn catalog. Nhóm chấm trên toàn bộ catalog để kết quả phản ánh đúng mức độ khó của bài toán, dù con số nDCG@10 trông thấp.
+
+\subsection{Đặc trưng nội dung}
+
+Đặc trưng item được chuẩn bị từ Tag Genome của ML-25M (nếu có) hoặc TF-IDF trên thể loại và tiêu đề phim. Ma trận đặc trưng có một dòng cho mỗi phim, được chuẩn hóa L2 trước khi dùng cosine. Với 3.706 phim, ma trận này nhỏ và có thể nằm trọn trong bộ nhớ.
+
+\subsection{Hệ quả thiết kế}
+
+Từ phân tích trên, nhóm rút ra bốn quyết định:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item Dùng macro-average và báo cáo CI thay vì chỉ một con số trung bình.
+  \item Cần module tuần tự vì sở thích phim có tính chuỗi mạnh.
+  \item Cần module nội dung và tri thức vì cold-start và phim ngách.
+  \item Cần ghi rõ giới hạn dữ liệu cũ (kết thúc năm 2000) thay vì che giấu.
+\end{enumerate}
+
+% ------------------------------------------------------------------
+\section{Xây dựng và triển khai mô hình}
+
+\subsection{Kiến trúc tổng thể}
+
+Hình~\ref{fig:pipeline} mô tả luồng phục vụ của CineVerse. Mỗi request đi qua tầng cascade, tầng switching và tầng weighted; reranker hai giai đoạn là thành phần tùy chọn được thử nghiệm ở P0.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{img/pipeline.png}
+\caption{Luồng phục vụ ba tầng và reranker tùy chọn}
+\label{fig:pipeline}
+\end{figure}
+
+Các contract chính nằm trong \texttt{backend/app/recommender/contracts/}: \texttt{Dataset}, \texttt{IdMap}, \texttt{ItemFeatures}, \texttt{RecommendationRequest}, \texttt{RecommendationResult}, \texttt{RecommendationConstraints}, \texttt{Recommender}.
+
+\subsection{Các module gợi ý}
+
+\begin{table}[H]
+\centering
+\caption{Cấu hình bốn module}
+\label{tab:modules}
+\begin{tabular}{p{0.18\linewidth}p{0.38\linewidth}p{0.34\linewidth}}
+\toprule
+Module & Vai trò & Cấu hình chính \\
+\midrule
+LightGCN & Lọc cộng tác đồ thị & dim 64, 3 lớp, 30 epoch, loss BPR \\
+SASRec & Mô hình tuần tự & maxlen 50, hidden 64, 2 khối, 2 head, dropout 0,2, CE toàn bộ item, early stopping nDCG@10 \\
+Content-Based & Tương đồng nội dung & TF-IDF/Tag Genome, cosine, hồ sơ theo rating \\
+Knowledge-Based & Điểm phim, thể loại, năm, độ tuổi & trọng số 0,5/0,3/0,2, $m=50$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Mỗi module cài đặt cùng contract \texttt{score\_candidates(user\_id, candidates)}: chấm điểm thuần cho đúng tập ứng viên, không lọc phim đã xem, không cắt top-k, và trả về \texttt{\{\}} khi không thể chấm. Nhờ contract thống nhất, ba tầng phía trên ghép module mà không phụ thuộc cài đặt cụ thể, và reranker có thể lấy điểm của cả bốn module mà không cần truy cập trạng thái riêng của chúng.
+
+\subsection{Tầng 1: Cascade}
+
+Tầng cascade nhận danh sách ứng viên (từ request hoặc toàn catalog), lần lượt:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item loại item không có metadata,
+  \item loại phim người dùng đã xem,
+  \item áp ràng buộc cứng: năm, thể loại include/exclude, độ tuổi tối đa, số lượt tối thiểu,
+  \item cắt top-$N$ theo tiện ích KB nếu cấu hình \texttt{max\_candidates}.
+\end{enumerate}
+
+Serving mặc định cắt còn 2.000 ứng viên. Đây là một bước cắt tỉa theo heuristic, không phải học xếp hạng, và nó có chi phí đo được: khoảng 0,0081 nDCG@10 (Bảng~\ref{tab:ablation}).
+
+\subsection{Tầng 2: Switching}
+
+Tầng switching chọn đường đi theo số tương tác trong train $n_{train}$:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item $n_{train} = 0$: người dùng cold $\rightarrow$ KB/popularity.
+  \item $1 \leq n_{train} \leq 4$: người dùng thưa $\rightarrow$ Content-Based.
+  \item $n_{train} \geq 5$: người dùng đủ dữ liệu $\rightarrow$ Tầng 3.
+\end{itemize}
+
+Ngưỡng 5 được chọn vì dưới 5 tương tác thì LightGCN và SASRec gần như không có gì để học, trong khi content-based vẫn hoạt động nhờ đặc trưng phim.
+
+\subsection{Tầng 3: Weighted}
+
+Tầng 3 lấy điểm của LightGCN, SASRec và Content-Based trên cùng tập ứng viên, chuẩn hóa min-max từng module, rồi cộng có trọng số:
+
+\begin{equation}
+s(i) = \frac{\beta_{cf} \widetilde{s}_{cf}(i) + \beta_{seq} \widetilde{s}_{seq}(i) + \beta_{cb} \widetilde{s}_{cb}(i)}{\beta_{cf} + \beta_{seq} + \beta_{cb}}.
+\end{equation}
+
+Mẫu số giúp công thức vẫn đúng khi một module không chấm được người dùng (trọng số còn lại được chuẩn hóa lại). Nếu cả ba module đều không chấm được, hệ thống fallback sang KB.
+
+\subsection{Chi tiết huấn luyện và artifacts}
+
+Mỗi module lưu artifact kèm sidecar JSON ghi idmap hash, hash dữ liệu đã xử lý và hash của train split. Khi nạp, \texttt{validate\_sidecar} so khớp các hash; nếu lệch, nó ném \texttt{ArtifactMismatchError} thay vì âm thầm dùng trọng số cũ với idmap mới. Đây là lý do repository có thể commit sẵn \texttt{lightgcn.pt} và \texttt{sasrec.pt} mà vẫn an toàn khi dữ liệu đổi.
+
+SASRec chọn epoch tốt nhất theo nDCG@10 trên validation với patience 5; LightGCN chạy cố định 30 epoch. Sau khi huấn luyện, \texttt{tune\_beta.py} ghi ba loại tệp vào thư mục artifacts:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{val\_scores.npz}: điểm của từng module cho từng người dùng trên catalog validation, kèm mask và tiện ích KB. Tệp này nặng khoảng 196 MB nên không được commit; nó là cache để tune $\beta$ và để xây reranker.
+  \item \texttt{beta.json}: $\beta$ tốt nhất, nDCG validation, protocol, seed, run\_id, hash của train split và số người dùng đã tune.
+  \item \texttt{config.json}: cấu hình LightGCN/SASRec, $\beta$, run\_id và hash dữ liệu.
+\end{itemize}
+
+\texttt{run\_hybrid\_eval.py} kiểm tra \texttt{beta.json} và \texttt{config.json} cùng run\_id trước khi đánh giá, và \texttt{run\_manifest.json} băm toàn bộ artifact cùng tệp kết quả. Nhờ vậy một bảng điểm luôn truy được về đúng bộ trọng số đã sinh ra nó.
+
+\subsection{Một request đi qua ba tầng}
+
+Ví dụ minh họa với một người dùng đã đăng nhập, \texttt{top\_k = 10}, catalog offline có 3.706 phim:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item API tạo \texttt{RecommendationRequest} và lấy danh sách phim đã xem từ engine.
+  \item Cascade loại phim đã xem, áp ràng buộc (không có trong trường hợp mặc định), rồi cắt còn tối đa 2.000 ứng viên theo tiện ích KB.
+  \item Switching thấy $n_{train} \geq 5$ nên chuyển sang tầng 3.
+  \item Ba module chấm 2.000 ứng viên. Điểm từng module được chuẩn hóa min-max, cộng theo $\beta$, rồi sắp xếp.
+  \item Nếu reranker bật, top-600 được chấm lại bằng LightGBM.
+  \item Kết quả được cắt còn 10 item, kiểm tra không trùng, không nằm trong danh sách loại trừ, và sắp xếp giảm dần theo điểm trước khi trả về.
+\end{enumerate}
+
+Bước 6 quan trọng vì \texttt{RecommendationResult} kiểm tra các bất biến trong \texttt{\_\_post\_init\_\_}: không quá \texttt{top\_k} item, không trùng, rank liên tục từ 1, điểm giảm dần và không chứa item bị loại trừ. Mọi module mới phải tuân thủ các bất biến này.
+
+\subsection{Tối ưu trọng số $\beta$}
+
+Lưới $\beta$ gồm các bộ $(\beta_{cf}, \beta_{seq}, \beta_{cb})$ với bước 0,1, tổng bằng 1, tức 66 tổ hợp. Với mỗi người dùng validation có đủ ba module, hệ thống chấm toàn bộ catalog và tính nDCG@10. Hình~\ref{fig:beta} là bề mặt điểm trên lưới; ô đậm nhất tương ứng $\beta = (0{,}1; 0{,}8; 0{,}1)$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{img/beta_grid.png}
+\caption{nDCG@10 trên validation theo lưới $\beta$}
+\label{fig:beta}
+\end{figure}
+
+Kết quả trên 3.545 người dùng:
+\begin{equation}
+\beta = (0{,}1;\; 0{,}8;\; 0{,}1), \qquad \text{val nDCG@10} = 0{,}1918.
+\end{equation}
+
+Tín hiệu tuần tự của SASRec chiếm ưu thế rõ rệt trên ML-1M. Điều này cũng đúng với trực giác: thể loại và chất lượng phim người dùng vừa xem là manh mối mạnh nhất cho phim tiếp theo.
+
+\subsection{Reranker hai giai đoạn (thí nghiệm P0)}
+
+Nhóm thử một kiến trúc hai giai đoạn:
+
+\begin{verbatim}
+Stage 1: 4 module + beta  -> top-600 ung vien
+Stage 2: LightGBM (lambdarank) tren 23 dac trung -> top-10
+\end{verbatim}
+
+\textbf{Đặc trưng:} 23 đặc trưng được nhóm theo nguồn gốc (Bảng~\ref{tab:rerank-features}).
+
+\begin{table}[H]
+\centering
+\caption{Các nhóm đặc trưng của reranker}
+\label{tab:rerank-features}
+\begin{tabular}{p{0.16\linewidth}p{0.44\linewidth}p{0.3\linewidth}}
+\toprule
+Nhóm & Đặc trưng & Ý nghĩa \\
+\midrule
+blend & \texttt{blend} & điểm trộn $\beta$ của Stage 1 \\
+cf & \texttt{cf\_raw}, \texttt{cf\_norm}, \texttt{cf\_rank} & điểm, điểm chuẩn hóa, hạng của LightGCN \\
+seq & \texttt{seq\_raw}, \texttt{seq\_norm}, \texttt{seq\_rank} & tương ứng của SASRec \\
+cb & \texttt{cb\_raw}, \texttt{cb\_norm}, \texttt{cb\_rank} & tương ứng của Content-Based \\
+kb & \texttt{kb\_raw}, \texttt{kb\_norm}, \texttt{kb\_rank} & tương ứng của Knowledge-Based \\
+flags & \texttt{has\_cf}, \texttt{has\_seq}, \texttt{has\_cb} & module có chấm được người dùng không \\
+metadata & \texttt{genre\_match}, \texttt{year}, \texttt{popularity}, \texttt{avg\_rating}, \texttt{vote\_count} & thuộc tính phim \\
+user & \texttt{n\_train}, \texttt{is\_cold} & mức độ dữ liệu của người dùng \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Chống rò rỉ:} artifact module chỉ fit trên train; nhãn lấy từ validation (item áp chót). Người dùng validation chia 70/30 thành val-train (2.482 user) và val-dev (1.063 user) để mô hình không vừa học vừa early-stop trên cùng một tập.
+
+\textbf{Gate ứng viên:} trước khi huấn luyện, nhóm đo recall của Stage 1.
+
+\begin{table}[H]
+\centering
+\caption{Candidate recall của Stage 1 theo top-N}
+\label{tab:gate}
 \begin{tabular}{rr}
 \toprule
 Top-N & Recall ứng viên \\
 \midrule
-200 & 0.7856 \\
-500 & 0.8970 \\
-\textbf{600} & \textbf{0.9173} \\
+200 & 78,56\% \\
+500 & 89,70\% \\
+600 & 91,73\% \\
 \bottomrule
 \end{tabular}
-\end{center}
+\end{table}
 
-Chọn $N = 600$ để vượt ngưỡng 90\%.
+Chọn $N = 600$ để vượt ngưỡng 90\%. Tập huấn luyện có 1.489.200 dòng, tập dev có 637.800 dòng, tỷ lệ positive 0,15\%. Mô hình dừng ở vòng 49. Kết quả được báo cáo ở Mục~\ref{sec:rerank}; tóm tắt là reranker không cải thiện hiệu năng.
 
-\textbf{Cấu hình huấn luyện:} 1.489.200 dòng train / 637.800 dòng dev, 2.482 user train / 1.063 user dev, tỷ lệ positive 0.15\%. Kết quả: best iteration 49, dev NDCG@10 (theo LightGBM) 0.2616.
+% ------------------------------------------------------------------
+\section{Thực nghiệm và đánh giá kết quả}
 
-\subsection{P1b --- Báo cáo theo segment}
+\subsection{Thiết lập thực nghiệm}
 
-\texttt{scripts/segment\_report.py} đọc \texttt{results/hybrid/per\_user\_metrics.csv} và xuất \texttt{results/hybrid/segment\_report.md}: nDCG/Recall theo bucket \texttt{n\_train} (0, 1--4, 5--20, 21+) và thể loại chính của user, kèm $\Delta$ và CI so với \texttt{hybrid\_3tier} và \texttt{sasrec}.
+\subsubsection{Môi trường và công cụ}
 
-\section{Kết quả}
+Thực nghiệm offline chạy trên Python 3.12 với PyTorch 2.7, NumPy, Pandas, scikit-learn và SciPy; LightGBM 4.6 cho reranker. Ứng dụng dùng FastAPI và SQLite. Đánh giá chạy trên CPU. Mã nguồn đánh giá nằm trong \texttt{evaluation/} (\texttt{splits.py}, \texttt{metrics.py}, \texttt{stats.py}, \texttt{hybrid\_report.py}) và \texttt{scripts/run\_hybrid\_eval.py}.
 
-\subsection{Bảng metrics trên test ($k=10$, leave-one-out, 3509 user)}
+\subsubsection{Thước đo}
 
-\begin{center}
-\begin{tabular}{lrr}
+Metric chính là nDCG@10 vì nó tính đến thứ hạng và độ lợi có phân cấp. Recall@10, Hit@10, MAP@10 và MRR@10 được báo cáo kèm. Coverage, diversity và novelty dùng để theo dõi chất lượng danh sách.
+
+\subsubsection{Protocol}
+
+Leave-one-out, $k = 10$, ngưỡng liên quan 4,0, catalog là item của train, loại phim đã xem, không lấy mẫu âm. Có 3.509 người dùng được chấm. Mọi con số trong chương này đều tính trên cùng một split và cùng một seed (42).
+
+\subsection{Kết quả so sánh các mô hình}
+
+\begin{table}[H]
+\centering
+\caption{Kết quả trên tập test ($k = 10$, leave-one-out, 3.509 user)}
+\label{tab:results}
+\begin{tabular}{lrrrr}
 \toprule
-Model & nDCG@10 & Recall@10 \\
+Mô hình & nDCG@10 & Recall@10 & Coverage & Diversity \\
 \midrule
-popularity & 0.0092 & 0.0185 \\
-item\_knn & 0.0372 & 0.0784 \\
-content\_based & 0.0194 & 0.0393 \\
-knowledge\_based & 0.0238 & 0.0467 \\
-lightgcn & 0.0244 & 0.0490 \\
-sasrec & 0.1055 & 0.1995 \\
-\textbf{hybrid\_3tier} & \textbf{0.1163} & \textbf{0.2172} \\
-hybrid\_uniform & 0.0520 & 0.1026 \\
-hybrid\_capped\_2000 & 0.1082 & 0.1983 \\
-no\_cf & 0.1098 & 0.2066 \\
-no\_seq & 0.0291 & 0.0584 \\
-no\_cb & 0.1124 & 0.2072 \\
-hybrid\_3tier\_rerank & 0.1091 & 0.2001 \\
-hybrid\_3tier\_rerank\_capped & 0.0995 & 0.1818 \\
-rerank\_no\_cf & 0.1044 & 0.1955 \\
-rerank\_no\_cb & 0.1023 & 0.1892 \\
-rerank\_no\_kb & 0.1082 & 0.2006 \\
-rerank\_no\_metadata & 0.0988 & 0.1901 \\
+popularity & 0,0092 & 0,0185 & 0,0261 & 0,4573 \\
+item\_knn & 0,0372 & 0,0784 & 0,4014 & 0,4461 \\
+content\_based & 0,0194 & 0,0393 & 0,2693 & 0,2835 \\
+knowledge\_based & 0,0238 & 0,0467 & 0,1181 & 0,4184 \\
+lightgcn & 0,0244 & 0,0490 & 0,0416 & 0,4134 \\
+sasrec & 0,1055 & 0,1995 & 0,6622 & 0,4595 \\
+\textbf{hybrid\_3tier} & \textbf{0,1163} & \textbf{0,2172} & 0,5980 & 0,4400 \\
+hybrid\_uniform & 0,0520 & 0,1026 & 0,1096 & 0,3953 \\
+hybrid\_capped\_2000 & 0,1082 & 0,1983 & 0,4486 & 0,4391 \\
+no\_cf & 0,1098 & 0,2066 & 0,6610 & 0,4351 \\
+no\_seq & 0,0291 & 0,0584 & 0,0469 & 0,3880 \\
+no\_cb & 0,1124 & 0,2072 & 0,5933 & 0,4633 \\
 \bottomrule
 \end{tabular}
-\end{center}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\linewidth]{img/model_ndcg.png}
+\caption{So sánh nDCG@10 giữa các mô hình}
+\label{fig:models}
+\end{figure}
+
+Các mô hình Deep Learning tuần tự vượt trội hẳn baseline cổ điển. SASRec đạt 0,1055, cao gấp gần bốn lần LightGCN (0,0244) và gần ba lần item\_knn (0,0372). Hybrid 3 tầng đạt kết quả cao nhất trên cả nDCG và Recall, nhưng mức vượt SASRec không lớn: 0,1163 so với 0,1055.
+
+Coverage của LightGCN rất thấp (0,0416): nó chỉ gợi ý một tập nhỏ phim phổ biến. SASRec phủ rộng hơn nhiều (0,6622). Điều này phù hợp với bản chất hai mô hình: LightGCN học từ cấu trúc đồ thị toàn cục nên dễ dồn về các item trung tâm, còn SASRec cá nhân hóa theo chuỗi nên trải rộng hơn.
+
+Bảng~\ref{tab:full-metrics} bổ sung các metric còn lại và độ trễ trung bình mỗi người dùng (đo trên CPU trong lúc đánh giá, chấm toàn catalog).
+
+\begin{longtable}{lrrrrrrr}
+\caption{Đầy đủ metric trên test (macro-average theo người dùng) và độ trễ}
+\label{tab:full-metrics}\\
+\toprule
+Mô hình & nDCG@10 & Recall@10 & Prec@10 & MAP@10 & MRR@10 & Hit@10 & ms/user \\
+\midrule
+\endfirsthead
+\toprule
+Mô hình & nDCG@10 & Recall@10 & Prec@10 & MAP@10 & MRR@10 & Hit@10 & ms/user \\
+\midrule
+\endhead
+hybrid\_3tier & 0,1163 & 0,2172 & 0,0217 & 0,0858 & 0,0858 & 0,2172 & 16,17 \\
+no\_cb & 0,1124 & 0,2072 & 0,0207 & 0,0835 & 0,0835 & 0,2072 & 16,67 \\
+no\_cf & 0,1098 & 0,2066 & 0,0207 & 0,0805 & 0,0805 & 0,2066 & 17,34 \\
+hybrid\_3tier\_rerank & 0,1091 & 0,2001 & 0,0200 & 0,0816 & 0,0816 & 0,2001 & 63,63 \\
+rerank\_no\_kb & 0,1082 & 0,2006 & 0,0201 & 0,0801 & 0,0801 & 0,2006 & 65,68 \\
+hybrid\_capped\_2000 & 0,1082 & 0,1983 & 0,0198 & 0,0808 & 0,0808 & 0,1983 & 13,58 \\
+sasrec & 0,1055 & 0,1995 & 0,0199 & 0,0770 & 0,0770 & 0,1995 & 6,16 \\
+rerank\_no\_cf & 0,1044 & 0,1955 & 0,0195 & 0,0767 & 0,0767 & 0,1955 & 65,97 \\
+rerank\_no\_cb & 0,1023 & 0,1892 & 0,0189 & 0,0761 & 0,0761 & 0,1892 & 65,42 \\
+hybrid\_3tier\_rerank\_capped & 0,0995 & 0,1818 & 0,0182 & 0,0744 & 0,0744 & 0,1818 & 49,37 \\
+rerank\_no\_metadata & 0,0988 & 0,1901 & 0,0190 & 0,0712 & 0,0712 & 0,1901 & 65,14 \\
+hybrid\_uniform & 0,0520 & 0,1026 & 0,0103 & 0,0368 & 0,0368 & 0,1026 & 16,59 \\
+item\_knn & 0,0372 & 0,0784 & 0,0078 & 0,0249 & 0,0249 & 0,0784 & 4,47 \\
+no\_seq & 0,0291 & 0,0584 & 0,0058 & 0,0204 & 0,0204 & 0,0584 & 16,97 \\
+lightgcn & 0,0244 & 0,0490 & 0,0049 & 0,0172 & 0,0172 & 0,0490 & 6,90 \\
+knowledge\_based & 0,0238 & 0,0467 & 0,0047 & 0,0170 & 0,0170 & 0,0467 & 7,37 \\
+content\_based & 0,0194 & 0,0393 & 0,0039 & 0,0135 & 0,0135 & 0,0393 & 7,80 \\
+popularity & 0,0092 & 0,0185 & 0,0019 & 0,0064 & 0,0064 & 0,0185 & 3,78 \\
+\bottomrule
+\end{longtable}
+
+Với $k = 10$ và đúng một item liên quan mỗi người dùng, Precision@10 = Recall@10 / 10 và MAP = MRR = Hit / 10, nên các cột này biến thiên cùng nhau. Độ trễ thì khác (Hình~\ref{fig:latency}): SASRec chỉ mất 6,2 ms/người dùng, hybrid 16,2 ms, còn reranker lên tới 63,6 ms vì phải dựng ma trận đặc trưng 23 chiều cho toàn catalog rồi chấm LightGBM. Với 3.509 người dùng, đây là chi phí đáng kể mà không mang lại cải thiện chất lượng.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{img/latency.png}
+\caption{Độ trễ trung bình mỗi người dùng khi chấm toàn catalog (CPU)}
+\label{fig:latency}
+\end{figure}
 
 \subsection{Ý nghĩa thống kê}
 
-\begin{center}
+So với baseline mạnh nhất (SASRec), hiệu số nDCG@10 theo từng người dùng:
+
+\begin{equation}
+\Delta_{nDCG@10} = +0{,}0108, \qquad CI_{95\%} = [0{,}0071;\; 0{,}0149].
+\end{equation}
+
+Wilcoxon cho $p < 0{,}0001$ sau hiệu chỉnh Holm. Khoảng tin cậy không chứa 0, nên mức cải thiện của hybrid so với SASRec có ý nghĩa thống kê, không phải dao động ngẫu nhiên. Tuy vậy, độ lớn tương đối chỉ khoảng 10\% trên nDCG, nên cần đọc kết quả này cùng bối cảnh: hybrid là mô hình tốt nhất, nhưng phần lớn lợi ích đến từ SASRec.
+
+\subsection{Ablation các thành phần}
+
+\begin{table}[H]
+\centering
+\caption{Ablation các thành phần của hybrid}
+\label{tab:ablation}
+\begin{tabular}{lrr}
+\toprule
+Biến thể & nDCG@10 & Chênh lệch so với đầy đủ \\
+\midrule
+hybrid\_3tier (đầy đủ) & 0,1163 & -- \\
+no\_cf (bỏ LightGCN) & 0,1098 & $-0,0065$ \\
+no\_cb (bỏ Content) & 0,1124 & $-0,0039$ \\
+no\_seq (bỏ SASRec) & 0,0291 & $-0,0872$ \\
+hybrid\_uniform ($\beta$ đều) & 0,0520 & $-0,0643$ \\
+hybrid\_capped\_2000 & 0,1082 & $-0,0081$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\linewidth]{img/ablation_ndcg.png}
+\caption{Ablation nDCG@10}
+\label{fig:ablation}
+\end{figure}
+
+Bốn nhận xét:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item SASRec là module áp đảo: bỏ nó làm nDCG rơi từ 0,1163 xuống 0,0291, thấp hơn cả content-based đơn lẻ.
+  \item CF và Content đóng góp nhỏ nhưng dương: bỏ CF mất 0,0065, bỏ Content mất 0,0039. Cả hai đều lớn hơn 0 về mặt điểm trung bình, dù chưa được kiểm định riêng.
+  \item Tune $\beta$ quan trọng hơn trộn đều rất nhiều: 0,1163 so với 0,0520. Đây là bằng chứng rằng trọng số module phải được chọn theo dữ liệu.
+  \item Bước cắt ứng viên phục vụ có chi phí đo được: 0,0081.
+\end{enumerate}
+
+\subsection{Kết quả reranker}
+\label{sec:rerank}
+
+\begin{table}[H]
+\centering
+\caption{Reranker và ablation đặc trưng}
+\label{tab:rerank}
+\begin{tabular}{lrr}
+\toprule
+Mô hình & nDCG@10 & Recall@10 \\
+\midrule
+hybrid\_3tier & \textbf{0,1163} & \textbf{0,2172} \\
+hybrid\_3tier\_rerank & 0,1091 & 0,2001 \\
+hybrid\_3tier\_rerank\_capped & 0,0995 & 0,1818 \\
+rerank\_no\_cf & 0,1044 & 0,1955 \\
+rerank\_no\_cb & 0,1023 & 0,1892 \\
+rerank\_no\_kb & 0,1082 & 0,2006 \\
+rerank\_no\_metadata & 0,0988 & 0,1901 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Kiểm định cho reranker}
 \begin{tabular}{lrrr}
 \toprule
 So sánh & $\Delta$ nDCG@10 & CI 95\% & p Holm \\
 \midrule
-hybrid\_3tier vs sasrec & +0.0108 & [0.0071, 0.0149] & $<$0.0001 \\
-hybrid\_3tier\_rerank vs sasrec & +0.0036 & [$-0.0013$, 0.0084] & 0.0544 \\
-hybrid\_3tier\_rerank\_capped vs sasrec & $-0.0060$ & [$-0.0119$, $-0.0003$] & 0.3270 \\
-\textbf{hybrid\_3tier\_rerank vs hybrid\_3tier} & \textbf{$-0.0072$} & \textbf{[$-0.0117$, $-0.0030$]} & \textbf{0.0329} \\
+rerank vs sasrec & $+0,0036$ & $[-0,0013;\; 0,0084]$ & 0,0544 \\
+rerank vs hybrid\_3tier & $\mathbf{-0,0072}$ & $\mathbf{[-0,0117;\; -0,0030]}$ & $\mathbf{0,0329}$ \\
 \bottomrule
 \end{tabular}
-\end{center}
+\end{table}
 
-Reranker không vượt được SASRec một cách có ý nghĩa, và \textbf{kém hơn rõ rệt} so với hybrid hiện tại.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{img/rerank_compare.png}
+\caption{So sánh reranker trên test và trên validation}
+\label{fig:rerank}
+\end{figure}
 
-\subsection{Ablation theo nhóm đặc trưng}
+Reranker kém hơn hybrid hiện tại một cách có ý nghĩa. Nó không vượt được SASRec với độ tin cậy 95\%, và kém hybrid 0,0072 nDCG.
 
-Trên cùng booster, đặt một nhóm đặc trưng về NaN:
+Ablation cho thấy mỗi nhóm đặc trưng đều đóng góp dương bên trong reranker: bỏ metadata giảm mạnh nhất (0,0988), sau đó content (0,1023), CF (0,1044) và KB (0,1082). Nói cách khác, reranker không tệ vì thiếu đặc trưng, mà vì nó sắp xếp lại một danh sách vốn đã được blend xếp tốt hơn.
 
-\begin{center}
+\paragraph{Phân tích trên tập dev.} Để tách "reranker tệ" khỏi "reranker overfit", nhóm so sánh trực tiếp trên 968 dev user có positive, trong cùng top-600 ứng viên:
+
+\begin{table}[H]
+\centering
+\caption{nDCG@10 trên val-dev (top-600)}
 \begin{tabular}{lr}
 \toprule
-Nhóm bị bỏ & nDCG@10 \\
+Cách xếp hạng & nDCG@10 \\
 \midrule
-(không bỏ) & 0.1091 \\
-cf & 0.1044 \\
-cb & 0.1023 \\
-kb & 0.1082 \\
-metadata & 0.0988 \\
+Stage-1 blend & \textbf{0,2003} \\
+Reranker hiện tại & 0,1891 \\
+Binary logistic, 50 vòng & 0,1920 \\
+Binary logistic, 150 vòng & 0,1915 \\
+LambdaRank nhỏ (leaves=7), 50 vòng & 0,1929 \\
+LambdaRank nhỏ (leaves=7), 150 vòng & 0,1960 \\
 \bottomrule
 \end{tabular}
-\end{center}
+\end{table}
 
-Mỗi nhóm đều đóng góp dương \emph{bên trong reranker} (bỏ đi thì giảm), nhiều nhất là metadata. Tuy vậy, toàn bộ reranker vẫn thấp hơn blend 0.1163.
+Không cấu hình nào vượt blend, kể cả trên tập dùng để chọn mô hình. Đây là bằng chứng mạnh hơn kết quả test đơn thuần: vấn đề nằm ở mô hình, không phải dao động ngẫu nhiên của test.
 
-\subsection{Phân tích trên tập dev}
-
-Đo NDCG@10 trên 968 dev user có positive, trong cùng top-600 ứng viên:
-
-\begin{center}
-\begin{tabular}{lr}
-\toprule
-Cách xếp hạng & NDCG@10 \\
-\midrule
-Stage-1 blend & 0.2003 \\
-Reranker hiện tại & 0.1891 \\
-Binary logistic, 50 rounds & 0.1920 \\
-Binary logistic, 150 rounds & 0.1915 \\
-LambdaRank nhỏ (leaves=7), 50 rounds & 0.1929 \\
-LambdaRank nhỏ (leaves=7), 150 rounds & 0.1960 \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-Không cấu hình nào vượt blend. Reranker kém ngay trên tập dùng để chọn mô hình, nên kết quả test là hệ quả của mô hình chứ không phải dao động ngẫu nhiên.
-
-\subsection{Đánh giá theo segment (P1b)}
-
-Với nhóm \texttt{n\_train}:
-
-\begin{center}
-\begin{tabular}{lrr}
-\toprule
-Model & 21+ & 5--20 \\
-\midrule
-hybrid\_3tier & 0.1129 & 0.1865 \\
-hybrid\_3tier\_rerank & 0.1062 & 0.1682 \\
-rerank\_no\_metadata & 0.0971 & 0.1329 \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-$\Delta$ của rerank so với hybrid ở nhóm 21+: $-0.0067$ $[-0.0113, -0.0020]$. Ở nhóm 5--20: $-0.0183$ $[-0.0476, 0.0070]$ (chưa đủ ý nghĩa, $n = 165$).
-
-Theo thể loại chính, rerank giảm có ý nghĩa ở Drama ($-0.0098$ $[-0.0170, -0.0028]$, $n = 1498$) và Romance ($-0.0187$ $[-0.0411, -0.0014]$, $n = 71$); Comedy giảm nhưng chưa đủ ý nghĩa ($-0.0053$).
-
-\section{Phân tích nguyên nhân}
+\paragraph{Nguyên nhân.} Nhóm cho rằng có bốn yếu tố:
 
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Blend đã rất mạnh và đặc trưng \texttt{blend} chiếm phần lớn importance.} Reranker có ít dư địa để cải thiện, trong khi lambdarank với danh sách 600 ứng viên và $\sim$1 positive/user dễ học nhiễu.
-  \item \textbf{Mất cân bằng cực đoan (0.15\% positive)} cùng số user huấn luyện hữu hạn (2.482) làm mô hình khó tổng quát hóa sang item cuối cùng.
-  \item \textbf{Metadata kéo thứ hạng về phía phổ biến/cũ}, trong khi positive của ML-1M phụ thuộc mạnh vào chuỗi hành vi; ablation cho thấy bỏ metadata làm giảm mạnh hơn, nhưng chính metadata cũng có thể là nguồn overfit.
-  \item \textbf{Tín hiệu tuần tự đã bị blend khai thác gần hết} (\texttt{seq}=0.8); reranker chủ yếu sắp xếp lại phần đuôi, nơi nhãn gần như ngẫu nhiên.
+  \item Blend đã rất mạnh, và đặc trưng \texttt{blend} chiếm phần lớn importance. Reranker có ít dư địa để cải thiện.
+  \item Mất cân bằng cực đoan (0,15\% positive) với chỉ khoảng 2.500 người dùng huấn luyện làm mô hình dễ học nhiễu.
+  \item Các đặc trưng metadata kéo thứ hạng về phía phim phổ biến hoặc phim cũ, trong khi positive của ML-1M phụ thuộc mạnh vào chuỗi hành vi.
+  \item Tín hiệu tuần tự đã bị blend khai thác gần hết ($\beta_{seq} = 0{,}8$); reranker chủ yếu sắp xếp lại phần đuôi, nơi nhãn gần như ngẫu nhiên.
 \end{enumerate}
 
-\section{Trạng thái so với kế hoạch}
+\subsection{Đánh giá theo nhóm người dùng}
 
-\begin{center}
-\begin{tabular}{ll}
+Từ \texttt{per\_user\_metrics.csv}, nhóm phân tách theo bucket $n_{train}$ và thể loại chính của người dùng. Hình~\ref{fig:segment} và Bảng~\ref{tab:segment} tóm tắt.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{img/segment_heatmap.png}
+\caption{nDCG@10 theo nhóm số tương tác trong train}
+\label{fig:segment}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Hiệu số nDCG@10 của reranker so với hybrid theo nhóm}
+\label{tab:segment}
+\begin{tabular}{llrr}
 \toprule
-Mục & Trạng thái \\
+Nhóm & Số user & $\Delta$ & CI 95\% \\
 \midrule
-P0 reranker --- hạ tầng & Hoàn thành \\
-P0 reranker --- gate ứng viên & Đạt 91.7\% \\
-P0 reranker --- chỉ tiêu $\geq 0.120$ & \textbf{Không đạt} (0.1091, kết quả âm tính) \\
-P0 --- ablation feature-group & Có \\
-P1b segment report & Hoàn thành \\
-P1a co-visitation & Chưa làm \\
-P2a cải thiện SASRec & Chưa làm \\
-P2b content cho phim mới & Chưa làm \\
-P3a re-rank trong phiên & Chưa làm \\
-P3b ML-32M & Chưa làm \\
+$n_{train}$ 21+ & 3.344 & $-0,0067$ & $[-0,0113;\; -0,0020]$ \\
+$n_{train}$ 5--20 & 165 & $-0,0183$ & $[-0,0476;\; 0,0070]$ \\
+Thể loại Drama & 1.498 & $-0,0098$ & $[-0,0170;\; -0,0028]$ \\
+Thể loại Romance & 71 & $-0,0187$ & $[-0,0411;\; -0,0014]$ \\
 \bottomrule
 \end{tabular}
-\end{center}
+\end{table}
 
-\section{Đề xuất tiếp theo}
+Reranker giảm điểm ở nhóm người dùng lịch sử dài, tức nhóm chiếm đa số. Với nhóm 5--20 tương tác, số user ít nên CI rộng và chưa kết luận được. Theo thể loại, mức giảm có ý nghĩa ở Drama và Romance.
+
+\subsection{So sánh với kết quả công bố}
+
+Các con số trong Bảng~\ref{tab:results} không nên đặt cạnh kết quả trong bài báo gốc. SASRec, BERT4Rec và LightGCN thường được đánh giá với tập ứng viên lấy mẫu (ví dụ 100 negative mỗi positive), trên các bộ dữ liệu khác nhau và với $k$ khác nhau. Lấy mẫu âm làm bài toán dễ hơn nhiều: xác suất ngẫu nhiên trúng một positive trong 101 ứng viên cao hơn hàng trăm lần so với chấm trên 3.700 phim.
+
+Vì vậy, dù protocol của nhóm khắt khe hơn, các so sánh nội bộ trong báo cáo vẫn hợp lệ: mọi mô hình dùng cùng split, cùng catalog, cùng metric. Điều không thể khẳng định là “LightGCN của nhóm tốt hơn LightGCN trong bài báo X”, vì phép so sánh đó vô nghĩa khi protocol khác nhau.
+
+\subsection{Phân tích theo thể loại}
+
+Bảng~\ref{tab:genre-segment} so sánh SASRec và hybrid theo thể loại chính của người dùng, chỉ giữ các thể loại có ít nhất 50 người dùng.
+
+\begin{table}[H]
+\centering
+\caption{nDCG@10 theo thể loại chính của người dùng}
+\label{tab:genre-segment}
+\begin{tabular}{lrrrr}
+\toprule
+Thể loại & Số user & SASRec & Hybrid & $\Delta$ \\
+\midrule
+Drama & 1.498 & 0,0821 & 0,0920 & $+0,0099$ \\
+Comedy & 937 & 0,1047 & 0,1168 & $+0,0121$ \\
+Action & 548 & 0,1126 & 0,1220 & $+0,0094$ \\
+Sci-Fi & 173 & 0,1714 & 0,1784 & $+0,0070$ \\
+Thriller & 93 & 0,1642 & 0,1701 & $+0,0059$ \\
+Romance & 71 & 0,1473 & 0,1644 & $+0,0171$ \\
+Horror & 50 & 0,1034 & 0,1351 & $+0,0317$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Hybrid tốt hơn SASRec ở cả bảy thể loại, mức tăng lớn nhất ở Horror và Romance (nhóm ít người), nhỏ nhất ở Thriller và Sci-Fi. Với các nhóm dưới 50 người, phương sai quá lớn để đọc, nên nhóm không kết luận.
+
+\subsection{Thảo luận}
 
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Reranker dạng residual:} dùng \texttt{init\_score} = logit của blend (hoặc huấn luyện trên phần dư) để mô hình chỉ học phần hiệu chỉnh, thay vì học lại toàn bộ thứ hạng.
-  \item \textbf{Tăng số positive bằng prefix huấn luyện} (chấm SASRec trên đúng prefix qua \texttt{inference\_context}) thay vì chỉ một positive/user từ validation.
-  \item \textbf{Hard-negative mining}: lấy negative trong top-50 của blend thay vì toàn bộ top-600.
-  \item \textbf{Giới hạn phạm vi rerank} (ví dụ top-25 hoặc top-50) và học shrinkage $\lambda$ trên dev để không bao giờ tệ hơn blend.
-  \item \textbf{SASRec (P2a):} thêm embedding rating/hành vi, tune \texttt{maxlen}/\texttt{dropout}, và so sánh BERT4Rec trước khi đụng tới reranker.
-  \item \textbf{Dữ liệu mới hơn (ML-32M)} nếu cần giảm giới hạn ``phim cũ''.
+  \item SASRec là xương sống trên ML-1M. $\beta_{seq} = 0{,}8$ phản ánh đúng tính chuỗi của sở thích phim. Hybrid chỉ hơn SASRec khoảng 1,1\% nDCG tuyệt đối.
+  \item Giá trị của kiến trúc nằm ở cold-start và ràng buộc, không phải ở việc cộng điểm các module cho người dùng đủ dữ liệu. Bằng chứng là switching giúp ích cho người dùng mới, còn với người dùng đủ dữ liệu, tầng 3 gần như chỉ phản ánh SASRec.
+  \item Trộn tuyến tính đã khó bị vượt trên dữ liệu này. Reranker học được nhưng không thắng do thiếu positive, đặc trưng chưa đủ tách biệt và mục tiêu xếp hạng quá nhiễu.
+  \item Kết quả âm tính có giá trị: nó xác định rõ giới hạn của ML-1M và chỉ ra rằng muốn tiến xa hơn cần dữ liệu mới hơn, lớn hơn, hoặc mục tiêu học khác đi (residual, hard negative, prefix-based positives).
 \end{enumerate}
 
-\section{File thay đổi}
+\subsection{Đe dọa tính hợp lệ}
 
-Mới:
 \begin{itemize}[leftmargin=1.5em]
-  \item \texttt{backend/app/recommender/hybrid/rerank\_features.py}
-  \item \texttt{scripts/build\_rerank\_dataset.py}
-  \item \texttt{scripts/train\_reranker.py}
-  \item \texttt{scripts/segment\_report.py}
-  \item \texttt{tests/test\_rerank\_features.py}
-  \item \texttt{backend/artifacts/hybrid/reranker.txt}, \texttt{reranker.json}
-  \item \texttt{results/hybrid/rerank\_dataset.npz}, \texttt{rerank\_dataset.json}
-  \item \texttt{results/hybrid/per\_user\_metrics.csv}, \texttt{segment\_report.md}
+  \item \textbf{Test 1 item/người dùng:} leave-one-out chỉ có một positive mỗi người, metric có phương sai cao. Đã giảm bằng CI và báo cáo theo người dùng.
+  \item \textbf{Early stopping trên validation:} SASRec và LightGCN chọn epoch tốt nhất theo validation, điều này có thể lạc quan nhẹ so với test nhưng là thực hành chuẩn.
+  \item \textbf{Dữ liệu cũ:} ML-1M kết thúc năm 2000, kết quả không khẳng định được cho phim mới.
+  \item \textbf{Không có đánh giá online:} mọi kết luận là offline, chưa đo hành vi thật.
 \end{itemize}
 
-Sửa:
-\begin{itemize}[leftmargin=1.5em]
-  \item \texttt{backend/app/recommender/hybrid/three\_tier.py}
-  \item \texttt{scripts/run\_hybrid\_eval.py}
-  \item \texttt{evaluation/hybrid\_report.py}
-  \item \texttt{backend/requirements.txt}
-  \item \texttt{scripts/check\_private\_access.py}
-  \item \texttt{results/hybrid/metrics.csv}, \texttt{report.md}, \texttt{run\_config.json}, \texttt{run\_manifest.json}
-\end{itemize}
+% ------------------------------------------------------------------
+\section{Hệ thống thử nghiệm CineVerse}
 
-Lưu ý: \texttt{.venv/} là môi trường cục bộ, không commit.
+\subsection{Mục tiêu và phạm vi}
 
-\section{Lệnh tái lập}
+Bên cạnh thực nghiệm offline, nhóm xây dựng ứng dụng web CineVerse để chứng minh hệ thống chạy end-to-end: đăng nhập, xem gợi ý, đánh giá phim, lưu watchlist. Ứng dụng dùng engine hybrid khi artifact có sẵn và fallback engine demo khi thiếu, nhờ vậy repo chạy được ngay sau khi clone.
+
+\subsection{Kiến trúc}
 
 \begin{verbatim}
-# môi trường
-python -m venv .venv --system-site-packages
-.\.venv\Scripts\python.exe -m pip install "starlette==0.36.3"
-
-# test
-.\.venv\Scripts\python.exe -m pytest -q
-
-# P0
-.\.venv\Scripts\python.exe scripts\build_rerank_dataset.py --top-n 600
-.\.venv\Scripts\python.exe scripts\train_reranker.py
-.\.venv\Scripts\python.exe scripts\run_hybrid_eval.py --skip-coldstart
-
-# P1b
-.\.venv\Scripts\python.exe scripts\segment_report.py
+React (Vite) --HTTP--> FastAPI --> SQLite (database/app.db)
+                           |
+                           +--> Recommender (hybrid ML-1M / demo engines)
 \end{verbatim}
 
-Ghi chú về thời gian chạy: \texttt{run\_hybrid\_eval.py} đánh giá 21 biến thể trên 3509 user; nếu không có \texttt{--skip-coldstart} thì còn chạy mô phỏng cold-start (huấn luyện lại mô hình theo từng độ dài lịch sử), nên lần chạy đầu vượt 40 phút và bị chuyển sang background. Các cảnh báo \texttt{torch.nn.transformer ... norm\_first} lặp lại chỉ là thông báo của \texttt{TransformerEncoder} trong SASRec, không phải lỗi.
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Frontend:} React + Vite, giao diện kiểu Netflix, gọi API tại \texttt{http://127.0.0.1:8000}.
+  \item \textbf{Backend:} FastAPI, router cho recommendations, movies, interactions, auth, users.
+  \item \textbf{Database:} SQLite chứa catalog phim, người dùng, rating, watchlist và poster URL.
+  \item \textbf{Recommender:} \texttt{ML1MAppService} bọc engine hybrid; biến môi trường \texttt{RECSYS\_ENGINE} chọn \texttt{auto}, \texttt{ml1m} hoặc \texttt{legacy}.
+\end{itemize}
+
+\subsection{Engine và routing}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Demo engines: popularity, content-based, collaborative, dùng 20 phim demo có poster/trailer.
+  \item ML-1M hybrid: bốn module ba tầng như Chương 4, phục vụ trên 500 phim ML-1M đã import (tổng 520 phim trong DB).
+  \item Routing: người dùng đã đăng nhập và có mapping ML-1M dùng hybrid; guest dùng engine demo; cold user (\texttt{charlie}) dùng KB/popularity.
+\end{itemize}
+
+\subsection{Cơ sở dữ liệu}
+
+Lược đồ SQLite nằm trong \texttt{database/database.sql} gồm bảy bảng (Bảng~\ref{tab:db}).
+
+\begin{table}[H]
+\centering
+\caption{Các bảng trong cơ sở dữ liệu ứng dụng}
+\label{tab:db}
+\begin{tabular}{lp{0.22\linewidth}p{0.45\linewidth}}
+\toprule
+Bảng & Khóa chính & Mục đích \\
+\midrule
+\texttt{users} & id & Tài khoản, mật khẩu băm bcrypt, mapping \texttt{ml\_user\_id} \\
+\texttt{genres} & id & Danh mục thể loại \\
+\texttt{movies} & id & Catalog phim, poster, trailer, năm, điểm, \texttt{ml\_movie\_id} \\
+\texttt{movie\_genres} & (movie\_id, genre\_id) & Quan hệ nhiều-nhiều phim--thể loại \\
+\texttt{ratings} & id & Rating của người dùng, ràng buộc 0,5--5, \texttt{UNIQUE(user, movie)} \\
+\texttt{watchlist} & (user\_id, movie\_id) & Danh sách xem sau \\
+\texttt{import\_state} & key & Marker idempotency cho các lần import offline \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ràng buộc \texttt{UNIQUE(user\_id, movie\_id)} trên \texttt{ratings} cho phép API dùng \texttt{ON CONFLICT ... DO UPDATE} khi người dùng đổi điểm, nhờ vậy mỗi cặp người dùng--phim chỉ có một rating hiện hành.
+
+\subsection{Giao diện}
+
+Giao diện React gồm các trang chính: trang chủ với banner và phim thịnh hành, duyệt theo thể loại, tìm kiếm, chi tiết phim, trang gợi ý cá nhân hóa (\texttt{/for-you}), watchlist và đăng nhập/đăng ký. Trang chi tiết phim cho phép chấm điểm và bật/tắt watchlist; rating được ghi ngay xuống SQLite và có hiệu lực ở lần gọi gợi ý kế tiếp.
+
+\subsection{Các chức năng chính}
+
+\begin{longtable}{p{0.5\linewidth}p{0.42\linewidth}}
+\caption{Các endpoint chính của CineVerse}\\
+\toprule
+Method + path & Chức năng \\
+\midrule
+\endfirsthead
+\toprule
+Method + path & Chức năng \\
+\midrule
+\endhead
+GET \texttt{/api/recommendations/for-you} & Gợi ý cá nhân hóa; hybrid nếu có, fallback demo \\
+GET \texttt{/api/recommendations/trending} & Phim thịnh hành \\
+GET \texttt{/api/recommendations/similar/\{id\}} & Phim tương tự \\
+GET \texttt{/api/movies/banner}, \texttt{/genres}, \texttt{/by-genre/\{id\}} & Duyệt catalog \\
+GET \texttt{/api/movies/search} & Tìm kiếm \\
+GET \texttt{/api/movies/\{id\}} & Chi tiết phim \\
+POST \texttt{/api/interactions/rate} & Lưu rating \\
+GET \texttt{/api/interactions/ratings} & Lịch sử rating \\
+POST \texttt{/api/interactions/watchlist/toggle} & Bật/tắt watchlist \\
+POST \texttt{/api/auth/login}, \texttt{/register} & Đăng nhập/đăng ký \\
+GET \texttt{/api/users} & Danh sách người dùng \\
+\bottomrule
+\end{longtable}
+
+\textbf{Tài khoản demo} (mật khẩu chung \texttt{123456}) được liệt kê trong Bảng~\ref{tab:accounts}. \texttt{charlie} là người dùng cold-start không có mapping ML-1M.
+
+\begin{table}[H]
+\centering
+\caption{Tài khoản demo của CineVerse}
+\label{tab:accounts}
+\begin{tabular}{lll}
+\toprule
+Username & ML-1M user & Gu chính \\
+\midrule
+\texttt{alice} & 4085 & Hành động / viễn tưởng \\
+\texttt{bob} & 1926 & Hoạt hình / gia đình \\
+\texttt{dave} & 195 & Khoa học viễn tưởng \\
+\texttt{charlie} & -- & Cold-start \\
+\texttt{ml1m\_4} & 4277 & Hành động / giật gân \\
+\texttt{ml1m\_5} & 1120 & Gia đình / hài \\
+\texttt{ml1m\_6} & 2909 & Hành động \\
+\texttt{ml1m\_7} & 1680 & Viễn tưởng / hành động \\
+\texttt{ml1m\_8} & 549 & Giật gân / tâm lý \\
+\texttt{ml1m\_9} & 4213 & Hành động \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Hành vi của \texttt{/for-you}:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Người dùng có mapping ML-1M: dùng hybrid.
+  \item Nửa đầu danh sách ưu tiên phim từ 2000 trở lại (xếp theo thể loại của gợi ý hybrid rồi năm/rating); nửa sau là hybrid ML-1M; loại phim đã rating.
+  \item Guest: engine demo.
+  \item Cold user: KB/popularity.
+\end{itemize}
+
+\subsection{Dữ liệu và artifacts}
+
+Repo đã bao gồm dữ liệu và weight để chạy ngay: \texttt{database/app.db}, \texttt{data/processed/ml-1m/}, \texttt{backend/artifacts/hybrid/} (LightGCN, SASRec, idmap, \texttt{beta.json}, \texttt{config.json}, content features) và poster URL TMDB.
+
+Không commit: \texttt{val\_scores.npz} ($\sim$196 MB, cache tune), dữ liệu raw, \texttt{node\_modules}, \texttt{.venv}.
+
+\subsection{Kiểm thử}
+
+Bộ test gồm \textbf{182 bài} (\texttt{pytest -q}), bao phủ contract recommender, các tầng hybrid, LightGCN/SASRec/Content/KB, API FastAPI, database và đặc trưng của reranker. Bảng~\ref{tab:tests} tóm tắt các file lớn nhất.
+
+\begin{table}[H]
+\centering
+\caption{Phân bố bài kiểm thử theo file (các file lớn nhất)}
+\label{tab:tests}
+\begin{tabular}{lr}
+\toprule
+File & Số bài \\
+\midrule
+\texttt{tests/test\_models.py} & 24 \\
+\texttt{tests/test\_hybrid\_tiers.py} & 18 \\
+\texttt{tests/test\_import\_ml1m\_catalog.py} & 11 \\
+\texttt{tests/test\_rerank\_features.py} & 9 \\
+\texttt{tests/test\_constraints.py} & 9 \\
+\texttt{tests/test\_contracts.py} & 8 \\
+\texttt{tests/test\_hashing.py} & 7 \\
+\texttt{tests/test\_tag\_genome.py} & 7 \\
+\texttt{tests/test\_tune\_beta.py} & 6 \\
+\texttt{tests/test\_splits.py} & 6 \\
+\texttt{tests/test\_knowledge\_based.py} & 5 \\
+\texttt{tests/test\_private\_access.py} & 5 \\
+\texttt{tests/test\_recommendations\_api.py} & 5 \\
+\texttt{tests/test\_coldstart.py} & 5 \\
+\texttt{tests/test\_weighted.py} & 5 \\
+14 file còn lại & 52 \\
+\midrule
+Tổng & 182 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ngoài ra có \texttt{compileall} cho backend/scripts và \texttt{npm run build} cho frontend.
+
+\subsection{Khó khăn và cách giải quyết}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Lệch phiên bản thư viện:} môi trường có FastAPI 0.109 đi kèm Starlette 1.10, không tương thích (\texttt{APIRouter(on\_startup=...)} đã bị bỏ). Nhóm tạo môi trường ảo riêng và pin \texttt{starlette==0.36.3}.
+  \item \textbf{Lỗi đường dẫn Windows:} script kiểm tra private access so khớp chuỗi POSIX nên không bao giờ khớp đường dẫn Windows. Sửa bằng \texttt{path.as\_posix()}.
+  \item \textbf{Thời gian đánh giá:} \texttt{run\_hybrid\_eval.py} đánh giá 21 biến thể trên 3.509 người dùng; lần chạy đầu vượt 40 phút vì còn chạy mô phỏng cold-start. Lần sau dùng \texttt{--skip-coldstart}.
+  \item \textbf{Cold-start cohort mỏng:} với $k_{history}=0$ chỉ có 3 user informative. Nhóm không kết luận mạnh từ cohort này.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section{Kết luận và hướng phát triển}
+
+\subsection{Kết luận}
+
+Đồ án đã xây dựng một hệ gợi ý phim hoàn chỉnh từ dữ liệu thô đến ứng dụng:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item Kiến trúc hybrid bốn module ba tầng kết hợp LightGCN, SASRec, Content-Based và Knowledge-Based, có cascade, switching theo cold-start và weighted theo $\beta$ tune.
+  \item Đánh giá nghiêm ngặt: nDCG@10 = 0,1163 và Recall@10 = 0,2172 trên 3.509 user, vượt SASRec +0,0108 nDCG với CI $[0,0071; 0,0149]$; có ablation, coverage, diversity và novelty.
+  \item Ứng dụng thực tế: CineVerse với React + FastAPI + SQLite, đăng nhập, rating, watchlist, API gợi ý và 182 bài kiểm thử.
+  \item Hiểu rõ giới hạn: SASRec chi phối; CF và Content đóng góp nhỏ; reranker hai giai đoạn không vượt blend; ML-1M kết thúc năm 2000.
+\end{enumerate}
+
+Bảng~\ref{tab:questions} tổng hợp các câu hỏi đặt ra từ Chương 1 và câu trả lời rút ra từ thực nghiệm.
+
+\begin{table}[H]
+\centering
+\caption{Câu hỏi nghiên cứu và kết quả}
+\label{tab:questions}
+\begin{tabular}{p{0.38\linewidth}p{0.2\linewidth}p{0.34\linewidth}}
+\toprule
+Câu hỏi & Kết quả & Bằng chứng \\
+\midrule
+Hybrid có tốt hơn mô hình mạnh nhất không? & Có, nhưng mức tăng nhỏ & +0,0108 nDCG, CI $[0,0071; 0,0149]$ \\
+Bao nhiêu lợi ích đến từ từng module? & SASRec quyết định & Bỏ SASRec: 0,0291; bỏ CF: 0,1098; bỏ Content: 0,1124 \\
+Tune $\beta$ có cần thiết không? & Rất cần & Trộn đều chỉ đạt 0,0520 \\
+Reranker học được có vượt blend không? & Không & 0,1091 so với 0,1163, CI $[-0,0117; -0,0030]$ \\
+Cắt ứng viên khi phục vụ có hại không? & Có, nhẹ & 0,1082 so với 0,1163 ($-0,0081$) \\
+Cold-start được xử lý thế nào? & Switching sang KB/Content & Định tuyến theo $n_{train}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Hạn chế}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Dữ liệu cũ và nhỏ, không đại diện cho sở thích phim hiện đại.
+  \item Không có đánh giá online, chưa đo được tác động thực tế.
+  \item Reranker chưa thành công, chưa có cơ chế học kết hợp tốt hơn trộn tuyến tính.
+  \item Cold-start cohort quá mỏng để kết luận.
+  \item Rating mới trong ứng dụng chỉ cập nhật DB và loại phim khỏi danh sách, không cập nhật điểm CF/SASRec cho tới khi retrain.
+\end{itemize}
+
+\subsection{Hướng phát triển}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Reranker dạng residual:} dùng \texttt{init\_score} bằng logit của blend để mô hình chỉ học phần hiệu chỉnh.
+  \item \textbf{Tăng positive bằng prefix huấn luyện:} chấm SASRec trên đúng prefix qua \texttt{inference\_context}.
+  \item \textbf{Hard-negative mining:} lấy negative trong top-50 của blend thay vì toàn bộ top-600.
+  \item \textbf{Shrinkage $\lambda$:} giới hạn phạm vi rerank (top-25/50) và học $\lambda$ trên dev để không bao giờ tệ hơn blend.
+  \item \textbf{Cải thiện SASRec:} thêm embedding rating/hành vi, tune maxlen/dropout/heads, so sánh BERT4Rec.
+  \item \textbf{Dữ liệu mới hơn:} chuyển sang ML-32M hoặc bổ sung TMDB để giảm giới hạn phim cũ và có embedding cho phim 2000+.
+  \item \textbf{Đánh giá online:} A/B test CTR, thời lượng xem và tỷ lệ hoàn thành phim.
+  \item \textbf{Cập nhật phản hồi trong phiên:} re-rank theo rating mới thay vì chờ retrain.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section*{Tài liệu tham khảo}
+\addcontentsline{toc}{section}{Tài liệu tham khảo}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item F. M. Harper and J. A. Konstan, ``The MovieLens Datasets: History and Context,'' \emph{ACM Transactions on Interactive Intelligent Systems}, vol. 5, no. 4, 2015.
+  \item Y. Koren, R. Bell, and C. Volinsky, ``Matrix Factorization Techniques for Recommender Systems,'' \emph{Computer}, vol. 42, no. 8, pp. 30--37, 2009.
+  \item S. Rendle, C. Freudenthaler, Z. Gantner, and L. Schmidt-Thieme, ``BPR: Bayesian Personalized Ranking from Implicit Feedback,'' in \emph{Proceedings of UAI}, 2009.
+  \item X. He, L. Liao, H. Zhang, L. Nie, X. Hu, and T.-S. Chua, ``Neural Collaborative Filtering,'' in \emph{Proceedings of WWW}, 2017.
+  \item X. He, K. Deng, X. Wang, Y. Li, Y. Zhang, and M. Wang, ``LightGCN: Simplifying and Powering Graph Convolution Network for Recommendation,'' in \emph{Proceedings of SIGIR}, 2020.
+  \item B. Hidasi, A. Karatzoglou, L. Baltrunas, and D. Tikk, ``Session-based Recommendations with Recurrent Neural Networks,'' in \emph{ICLR}, 2016.
+  \item W.-C. Kang and J. McAuley, ``Self-Attentive Sequential Recommendation,'' in \emph{Proceedings of ICDM}, pp. 197--206, 2018.
+  \item F. Sun, J. Liu, J. Wu, C. Pei, X. Lin, W. Ou, and P. Jiang, ``BERT4Rec: Sequential Recommendation with Bidirectional Encoder Representations from Transformer,'' in \emph{Proceedings of CIKM}, pp. 1441--1450, 2019.
+  \item M. J. Pazzani and D. Billsus, ``Content-Based Recommendation Systems,'' in \emph{The Adaptive Web}, Springer, pp. 325--341, 2007.
+  \item R. Burke, ``Knowledge-Based Recommender Systems,'' in \emph{Encyclopedia of Library and Information Science}, 2000.
+  \item T. Chen and C. Guestrin, ``XGBoost: A Scalable Tree Boosting System,'' in \emph{Proceedings of KDD}, pp. 785--794, 2016.
+  \item G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye, and T.-Y. Liu, ``LightGBM: A Highly Efficient Gradient Boosting Decision Tree,'' in \emph{Advances in NeurIPS}, 2017.
+  \item C. J. C. Burges, ``From RankNet to LambdaRank to LambdaMART: An Overview,'' Microsoft Research Technical Report MSR-TR-2010-82, 2010.
+  \item B. Sarwar, G. Karypis, J. Konstan, and J. Riedl, ``Item-based Collaborative Filtering Recommendation Algorithms,'' in \emph{Proceedings of WWW}, 2001.
+  \item J. L. Herlocker, J. A. Konstan, L. G. Terveen, and J. T. Riedl, ``Evaluating Collaborative Filtering Recommender Systems,'' \emph{ACM TOIS}, vol. 22, no. 1, pp. 5--53, 2004.
+  \item Y. Hu, Y. Koren, and C. Volinsky, ``Collaborative Filtering for Implicit Feedback Datasets,'' in \emph{Proceedings of ICDM}, 2008.
+\end{enumerate}
+
+% ------------------------------------------------------------------
+\appendix
+\section{Siêu tham số và cấu hình}
+
+\begin{table}[H]
+\centering
+\caption{Cấu hình các thành phần}
+\begin{tabular}{lll}
+\toprule
+Thành phần & Tham số & Giá trị \\
+\midrule
+Split & protocol & leave\_one\_out \\
+ & min user ratings & 5 \\
+ & min item ratings & 5 \\
+ & seed & 42 \\
+\midrule
+LightGCN & dim & 64 \\
+ & layers & 3 \\
+ & epochs & 30 \\
+\midrule
+SASRec & maxlen & 50 \\
+ & hidden & 64 \\
+ & heads & 2 \\
+ & blocks & 2 \\
+ & ffn & 128 \\
+ & dropout & 0,2 \\
+ & epochs & 30 \\
+ & patience & 5 \\
+\midrule
+Hybrid & $\beta_{cf}$ & 0,1 \\
+ & $\beta_{seq}$ & 0,8 \\
+ & $\beta_{cb}$ & 0,1 \\
+ & threshold & 5 \\
+ & max candidates (serving) & 2.000 \\
+\midrule
+Reranker & objective & lambdarank \\
+ & top-N & 600 \\
+ & num leaves & 15 \\
+ & learning rate & 0,03 \\
+ & best iteration & 49 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Thuật ngữ}
+
+\begin{longtable}{p{0.24\linewidth}p{0.66\linewidth}}
+\toprule
+Thuật ngữ & Định nghĩa \\
+\midrule
+\endfirsthead
+\toprule
+Thuật ngữ & Định nghĩa \\
+\midrule
+\endhead
+Cold-start & Tình huống người dùng hoặc item mới có quá ít tương tác để mô hình học từ dữ liệu. \\
+Candidate generation & Giai đoạn đầu, thu hẹp không gian item xuống một tập ứng viên nhỏ. \\
+Retrieval & Truy xuất ứng viên tiềm năng từ toàn bộ catalog. \\
+Reranking & Giai đoạn hai, sắp xếp lại tập ứng viên bằng mô hình hoặc đặc trưng chi tiết hơn. \\
+Learning to Rank & Họ phương pháp học trực tiếp một mục tiêu xếp hạng (pointwise, pairwise, listwise). \\
+Ablation & Bỏ dần một thành phần để đo đóng góp của nó. \\
+Macro-average & Trung bình trên từng người dùng rồi mới lấy trung bình, mỗi người dùng có trọng số như nhau. \\
+Bootstrap CI & Khoảng tin cậy ước lượng bằng lấy mẫu có hoàn lại. \\
+p-value & Xác suất quan sát dữ liệu ít nhất cực đoan bằng kết quả đã thấy nếu giả thuyết không đúng. \\
+Holm--Bonferroni & Hiệu chỉnh p-value khi kiểm định nhiều giả thuyết cùng lúc. \\
+nDCG@k & Normalized Discounted Cumulative Gain, đo chất lượng xếp hạng có tính vị trí và độ lợi phân cấp. \\
+Recall@k & Tỷ lệ item liên quan được tìm thấy trong top-k. \\
+Coverage & Tỷ lệ item của catalog xuất hiện trong danh sách gợi ý. \\
+Diversity & Mức độ khác nhau giữa các item trong cùng một danh sách gợi ý. \\
+Novelty & Mức độ ít phổ biến của các item được gợi ý. \\
+Artifact & Tệp trọng số/cấu hình đã huấn luyện, dùng lại khi phục vụ. \\
+Contract & Giao diện lập trình quy định dữ liệu vào/ra giữa các thành phần. \\
+Leave-one-out & Giữ item cuối của mỗi người dùng làm test, item áp chót làm validation. \\
+Negative sampling & Lấy ngẫu nhiên một phần item không tương tác làm mẫu âm khi huấn luyện. \\
+Popularity bias & Xu hướng gợi ý các item phổ biến, bất lợi cho item ngách. \\
+Long tail & Phần lớn item chỉ có rất ít tương tác, tập trung ở đuôi phân phối. \\
+Embedding & Vector biểu diễn người dùng hoặc item trong không gian ẩn. \\
+Weight tying & Dùng chung một bảng embedding cho cả đầu vào và đầu ra của mô hình. \\
+Self-attention & Cơ chế mỗi vị trí trong chuỗi chú ý tới các vị trí khác để tổng hợp ngữ cảnh. \\
+\bottomrule
+\end{longtable}
 
 \end{document}
