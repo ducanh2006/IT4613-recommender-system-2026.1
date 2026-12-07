@@ -192,11 +192,60 @@ def main() -> None:
         results[name] = result
         rows.append(row)
 
+    reranker_path = artifacts_dir / "reranker.txt"
+    if not reranker_path.exists():
+        raise SystemExit("reranker.txt missing; run scripts/train_reranker.py first")
+    rerank_variants = {
+        "hybrid_3tier_rerank": {"max_candidates": None, "rerank_drop_groups": ()},
+        "hybrid_3tier_rerank_capped": {
+            "max_candidates": 2000,
+            "rerank_drop_groups": (),
+        },
+        "rerank_no_cf": {"max_candidates": None, "rerank_drop_groups": ("cf",)},
+        "rerank_no_cb": {"max_candidates": None, "rerank_drop_groups": ("cb",)},
+        "rerank_no_kb": {"max_candidates": None, "rerank_drop_groups": ("kb",)},
+        "rerank_no_metadata": {
+            "max_candidates": None,
+            "rerank_drop_groups": ("metadata",),
+        },
+    }
+    for name, options in rerank_variants.items():
+        model = HybridRecommender(
+            beta=tuned,
+            seed=args.seed,
+            artifacts_dir=artifacts_dir,
+            reranker_path=reranker_path,
+            **options,
+        )
+        result, row = _evaluate(
+            model,
+            split,
+            catalog,
+            args.k,
+            args.seed,
+            run_id,
+            load_only=True,
+            label=name,
+        )
+        results[name] = result
+        rows.append(row)
+        per_user[name] = result.per_user.set_index("user_id")["ndcg_at_k"]
+
     metrics = pd.DataFrame(rows)
     metrics = metrics.loc[:, METRICS_COLUMNS]
     if set(metrics["model"]) != set(METRICS_ROWS):
         raise SystemExit("metrics rows do not match the expected model set")
     metrics.to_csv(out_dir / "metrics.csv", index=False)
+
+    per_user_frames = []
+    for label, result in results.items():
+        frame = result.per_user.copy()
+        frame["model"] = label
+        per_user_frames.append(frame)
+    if per_user_frames:
+        pd.concat(per_user_frames, ignore_index=True).to_csv(
+            out_dir / "per_user_metrics.csv", index=False
+        )
 
     base_models = [name for name in base_factories]
     strongest = max(base_models, key=lambda name: per_user[name].mean())
@@ -217,6 +266,39 @@ def main() -> None:
         name: (raw_pvalues[index], adjusted[index])
         for index, name in enumerate(comparison_names)
     }
+
+    extra_significance = []
+    rerank_pairs = [
+        ("hybrid_3tier_rerank", strongest),
+        ("hybrid_3tier_rerank_capped", strongest),
+        ("hybrid_3tier_rerank", "hybrid_3tier"),
+    ]
+    raw_extra = []
+    joined_extra = []
+    for name, baseline_name in rerank_pairs:
+        values = per_user[name]
+        baseline_values = per_user[baseline_name]
+        delta_extra, low_extra, high_extra = paired_bootstrap_delta(
+            values.tolist(), baseline_values.tolist(), n_boot=1000, seed=args.seed
+        )
+        joined = pd.concat(
+            [values, baseline_values], axis=1, keys=["a", "b"]
+        ).dropna()
+        raw_extra.append(wilcoxon_p(joined["a"].tolist(), joined["b"].tolist()))
+        joined_extra.append(
+            {
+                "model": name,
+                "baseline": baseline_name,
+                "delta": delta_extra,
+                "ci_low": low_extra,
+                "ci_high": high_extra,
+            }
+        )
+    adjusted_extra = holm_bonferroni(raw_extra)
+    for entry, p_raw, p_adj in zip(joined_extra, raw_extra, adjusted_extra):
+        entry["p_raw"] = p_raw
+        entry["p_holm"] = p_adj
+        extra_significance.append(entry)
 
     beta_grid_tuning = experiment.BETA_GRID_TUNING
     if beta_grid_tuning.exists():
@@ -250,6 +332,7 @@ def main() -> None:
         p_values=p_values,
         coldstart=cold_frame,
         run_id=run_id,
+        extra_significance=extra_significance,
     )
     (out_dir / "report.md").write_text(report, encoding="utf-8")
 

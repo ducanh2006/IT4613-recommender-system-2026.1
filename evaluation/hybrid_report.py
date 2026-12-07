@@ -23,6 +23,12 @@ METRICS_ROWS = (
     "no_cf",
     "no_seq",
     "no_cb",
+    "hybrid_3tier_rerank",
+    "hybrid_3tier_rerank_capped",
+    "rerank_no_cf",
+    "rerank_no_cb",
+    "rerank_no_kb",
+    "rerank_no_metadata",
 )
 METRICS_COLUMNS = (
     "model",
@@ -89,6 +95,7 @@ def build_hybrid_report(
     p_values: Mapping[str, tuple[float, float]],
     coldstart: pd.DataFrame | None,
     run_id: str,
+    extra_significance: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     lines = ["# Hybrid 3-tier Evaluation", ""]
     lines += ["## metadata", ""]
@@ -121,6 +128,15 @@ def build_hybrid_report(
     ]
     for name, (p_raw, p_adj) in p_values.items():
         lines.append(f"| hybrid vs {name} | {p_raw:.4f} | {p_adj:.4f} |")
+    for entry in extra_significance:
+        lines.append(
+            f"- {entry['model']} vs {entry['baseline']}: "
+            f"delta={entry['delta']:.4f} [{entry['ci_low']:.4f}, {entry['ci_high']:.4f}]"
+        )
+        lines.append(
+            f"| {entry['model']} vs {entry['baseline']} | "
+            f"{entry['p_raw']:.4f} | {entry['p_holm']:.4f} |"
+        )
     lines.append("")
 
     lines += ["## beta_grid", ""]
