@@ -53,7 +53,7 @@ def _dotted_parts(node: ast.AST) -> list[str]:
 
 def _violations_for_tree(tree: ast.AST, path: Path) -> list[str]:
     violations: list[str] = []
-    is_model_file = "/recommender/models/" in str(path)
+    is_model_file = "/recommender/models/" in path.as_posix()
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
