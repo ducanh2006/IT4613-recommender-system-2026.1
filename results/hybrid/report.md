@@ -23,6 +23,12 @@
 | no_cf | 0.1098 | 0.2066 | 0.2066 | 0.6610 | 0.4351 | 3.2233 |
 | no_seq | 0.0291 | 0.0584 | 0.0584 | 0.0469 | 0.3880 | 1.4297 |
 | no_cb | 0.1124 | 0.2072 | 0.2072 | 0.5933 | 0.4633 | 2.8136 |
+| hybrid_3tier_rerank | 0.1091 | 0.2001 | 0.2001 | 0.6053 | 0.4512 | 2.9786 |
+| hybrid_3tier_rerank_capped | 0.0995 | 0.1818 | 0.1818 | 0.4512 | 0.4509 | 2.8006 |
+| rerank_no_cf | 0.1044 | 0.1955 | 0.1955 | 0.6730 | 0.4421 | 3.2400 |
+| rerank_no_cb | 0.1023 | 0.1892 | 0.1892 | 0.5863 | 0.4812 | 2.9328 |
+| rerank_no_kb | 0.1082 | 0.2006 | 0.2006 | 0.5998 | 0.4589 | 2.9479 |
+| rerank_no_metadata | 0.0988 | 0.1901 | 0.1901 | 0.6267 | 0.4547 | 3.1067 |
 
 ## significance
 
@@ -32,6 +38,12 @@
 | --- | --- | --- |
 | hybrid vs sasrec | 0.0000 | 0.0000 |
 | hybrid vs hybrid_uniform | 0.0000 | 0.0000 |
+- hybrid_3tier_rerank vs sasrec: delta=0.0036 [-0.0013, 0.0084]
+| hybrid_3tier_rerank vs sasrec | 0.0272 | 0.0544 |
+- hybrid_3tier_rerank_capped vs sasrec: delta=-0.0060 [-0.0119, -0.0003]
+| hybrid_3tier_rerank_capped vs sasrec | 0.3270 | 0.3270 |
+- hybrid_3tier_rerank vs hybrid_3tier: delta=-0.0072 [-0.0117, -0.0030]
+| hybrid_3tier_rerank vs hybrid_3tier | 0.0110 | 0.0329 |
 
 ## beta_grid
 

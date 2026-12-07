@@ -45,8 +45,8 @@
     "min_tuned_users": 100
   },
   "evaluated": true,
-  "metrics_file": "/Users/letunglam/HUST/IT4613-recommender-system-2026.1/results/hybrid/metrics.csv",
-  "report_file": "/Users/letunglam/HUST/IT4613-recommender-system-2026.1/results/hybrid/report.md",
+  "metrics_file": "C:\\Users\\ADMIN\\Desktop\\coding\\IT4613-recommender-system-2026.1\\results\\hybrid\\metrics.csv",
+  "report_file": "C:\\Users\\ADMIN\\Desktop\\coding\\IT4613-recommender-system-2026.1\\results\\hybrid\\report.md",
   "coldstart_skipped": true,
-  "beta_grid_file": "/Users/letunglam/HUST/IT4613-recommender-system-2026.1/results/hybrid/beta_grid.csv"
+  "beta_grid_file": null
 }
