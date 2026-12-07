@@ -26,6 +26,12 @@ from ..models.knowledge_based import KnowledgeBasedRecommender
 from ..models.lightgcn import LightGCNRecommender
 from ..models.sasrec import SASRecRecommender
 from .cascade import cascade_candidates
+from .rerank_features import (
+    RerankContext,
+    build_features,
+    drop_groups,
+    user_genre_profiles,
+)
 from .switching import select_path
 from .weighted import combine
 
@@ -50,6 +56,9 @@ class HybridRecommender(BaseRecommender):
         seed: int = 42,
         artifacts_dir: Path | None = None,
         content_features: str = "tfidf",
+        reranker_path: Path | None = None,
+        rerank_top_n: int = 600,
+        rerank_drop_groups: tuple[str, ...] = (),
         *,
         cf: LightGCNRecommender | None = None,
         seq: SASRecRecommender | None = None,
@@ -67,6 +76,19 @@ class HybridRecommender(BaseRecommender):
         )
         self.content_features = content_features
         self.beta = self._resolve_beta(beta)
+        self.reranker_path = (
+            Path(reranker_path) if reranker_path is not None else None
+        )
+        if int(rerank_top_n) < 1:
+            raise ValueError("rerank_top_n must be at least 1")
+        self.rerank_top_n = int(rerank_top_n)
+        self.rerank_drop_groups = tuple(rerank_drop_groups)
+        self._reranker = None
+        self.user_genre_profile: dict[Hashable, frozenset[str]] = {}
+        if self.reranker_path is not None and self.reranker_path.exists():
+            import lightgbm as lgb
+
+            self._reranker = lgb.Booster(model_file=str(self.reranker_path))
 
         self.cf = cf or LightGCNRecommender(
             seed=seed, artifact_path=self.artifacts_dir / "lightgcn.pt"
@@ -126,6 +148,11 @@ class HybridRecommender(BaseRecommender):
             )
             self.kb.fit(data, validation)
         self.item_meta = self.kb.item_meta
+        self.user_genre_profile = (
+            user_genre_profiles(data.ratings, self.item_meta)
+            if self.item_meta is not None
+            else {}
+        )
         self.known_items = tuple(data.id_map.item_ids)
         counts = data.ratings.groupby("user_id").size()
         self.n_train = {key: int(value) for key, value in counts.items()}
@@ -181,6 +208,41 @@ class HybridRecommender(BaseRecommender):
     ) -> dict[Hashable, float]:
         scores = self.cb.score_candidates(user_id, candidates)
         return {item_id: float(scores.get(item_id, 0.0)) for item_id in candidates}
+
+    def _rerank(
+        self,
+        user_id: Hashable,
+        candidates: tuple[Hashable, ...],
+        arrays: dict[str, np.ndarray],
+        combined: np.ndarray,
+    ) -> dict[Hashable, float]:
+        """Second stage: rescore the stage-1 top-N with the LightGBM model."""
+
+        assert self._reranker is not None and self.item_meta is not None
+        kb_scores = self.kb.score_candidates(user_id, candidates)
+        context = RerankContext(
+            item_meta=self.item_meta,
+            popularity=self.popularity_scores,
+            genre_profile=self.user_genre_profile.get(user_id, frozenset()),
+            n_train=int(self.n_train.get(user_id, 0)),
+            threshold=self.threshold,
+        )
+        matrix = build_features(
+            candidates,
+            arrays,
+            kb_scores,
+            context,
+            {"cf": self.beta[0], "seq": self.beta[1], "cb": self.beta[2]},
+        )
+        matrix = drop_groups(matrix, self.rerank_drop_groups)
+        order = np.argsort(-np.asarray(combined), kind="mergesort")[
+            : self.rerank_top_n
+        ]
+        predictions = np.asarray(self._reranker.predict(matrix[order]), dtype=float)
+        return {
+            candidates[int(index)]: round(float(value), 6)
+            for index, value in zip(order, predictions)
+        }
 
     def recommend(self, request: RecommendationRequest) -> RecommendationResult:
         return self._recommend(request, None)
@@ -250,6 +312,10 @@ class HybridRecommender(BaseRecommender):
                 scores = self._cold_kb_scores(candidates)
                 reason = "tier2:cold_kb"
                 fallback = True
+            elif self._reranker is not None:
+                scores = self._rerank(request.user_id, candidates, arrays, combined)
+                reason = "tier3:rerank"
+                fallback = False
             else:
                 scores = {
                     item_id: round(float(combined[index]), 6)
